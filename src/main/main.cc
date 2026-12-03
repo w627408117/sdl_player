@@ -4,6 +4,7 @@
 #include <SDL2/SDL.h>
 #include "player/profiler/media_profiler.h"
 #include "player/demuxer/demuxer.h"
+#include <libavformat/avformat.h>
 
 int main()
 {
@@ -30,14 +31,18 @@ int main()
     // wyan_player.init_sdl_audio();
     // wyan_player.decodeAudio();
 
-
     // wyan::profiler::MediaProfiler media_profiler;
     // media_profiler.load_media_file("../media_test_20s.mp4");
     // media_profiler.profile_media();
 
-
-    wyan::demuxer::Demuxer dexmuxer("../media_test_20s.mp4");
+    // wyan::demuxer::Demuxer dexmuxer("../media_test_20s.mp4");
     // dexmuxer.extract_video("../local_log/media_test_20s.yuv");
-    dexmuxer.extract_audio("../local_log/media_test_20s.pcm");
+    // dexmuxer.extract_audio("../local_log/media_test_20s.pcm");
+
+    int ret = avpriv_io_delete("../local_log/log.txt");
+    char err_buf[AV_ERROR_MAX_STRING_SIZE] = {0};
+    av_strerror(ret, err_buf, sizeof(err_buf));
+    std::cout << "error : " << err_buf << std::endl;
+
     return EXIT_SUCCESS;
-}
+} 
