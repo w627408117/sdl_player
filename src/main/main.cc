@@ -39,10 +39,10 @@ int main()
     // dexmuxer.extract_video("../local_log/media_test_20s.yuv");
     // dexmuxer.extract_audio("../local_log/media_test_20s.pcm");
 
-    int ret = avpriv_io_delete("../local_log/log.txt");
-    char err_buf[AV_ERROR_MAX_STRING_SIZE] = {0};
-    av_strerror(ret, err_buf, sizeof(err_buf));
-    std::cout << "error : " << err_buf << std::endl;
+    // int ret = avpriv_io_delete("../local_log/log.txt");
+    // char err_buf[AV_ERROR_MAX_STRING_SIZE] = {0};
+    // av_strerror(ret, err_buf, sizeof(err_buf));
+    // std::cout << "error : " << err_buf << std::endl;
 
     return EXIT_SUCCESS;
 } 
