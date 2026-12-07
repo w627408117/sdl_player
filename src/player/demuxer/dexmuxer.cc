@@ -119,7 +119,9 @@ int Demuxer::extract_video(const std::string &save_video_data_file_path)
                 LOGD("Demuxer", "decode frame success, pts: %lld, format: %d", av_frame->pts, av_frame->format);
                 int y_size = av_frame->width * av_frame->height;
                 int uv_size = y_size / 4;
-                write(video_file_fd, av_frame->data[0], y_size);
+                for(int i = 0; i < av_frame->height; i++) {
+                    write(video_file_fd, av_frame->data[0] + i * av_frame->linesize[0], av_frame->width);
+                }
                 for (int i = 0; i < av_frame->height / 2; i++)
                 {
                     write(video_file_fd, av_frame->data[1] + i * av_frame->linesize[1], av_frame->width / 2);
