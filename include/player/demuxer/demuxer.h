@@ -22,7 +22,7 @@ namespace wyan
             ~Demuxer();
 
             int extract_audio();
-            int extract_video(const std::string &save_audio_data_file_path);
+            int extract_video();
 
         private:
             AVFormatContext *av_format_context_ = nullptr;

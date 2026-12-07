@@ -25,15 +25,15 @@ Demuxer::~Demuxer()
     }
 }
 
-int Demuxer::extract_video(const std::string &save_video_data_file_path)
+int Demuxer::extract_video()
 {
     LOGD("Demuxer", "extract_video");
+    int extract_status = 0;
     if (av_format_context_ == nullptr)
     {
         LOGD("Demuxer", "open media file failed");
         return -1;
     }
-    
 
     int video_index = av_find_best_stream(av_format_context_, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     if (video_index < 0)
@@ -42,9 +42,29 @@ int Demuxer::extract_video(const std::string &save_video_data_file_path)
         return -1;
     }
 
-    
+    AVStream *video_input_stream = av_format_context_->streams[video_index];
+    const char *avcodec_name = avcodec_get_name(video_input_stream->codecpar->codec_id);
+    LOGD("Demuxer", "avcodec_name %s", avcodec_name);
+    std::string video_pre_str = "output.";
+    std::string video_out_put_file = video_pre_str.append(avcodec_name);
+    AVOutputFormat *av_output_format = nullptr;
+    AVFormatContext *output_format_context = avformat_alloc_context();
+    if (output_format_context == nullptr)
+    {
+        LOGD("Demuxer", "av format context alloc fail");
+        extract_status = -1;
+        goto _CLEAR_RES;
+    }
 
-    return 0;
+    av_output_format = av_guess_format(nullptr, video_out_put_file.c_str(), nullptr);
+    if(av_output_format == nullptr) {
+        LOGD("Demuxer", "av_output_format == nullptr");
+    } else {
+        LOGD("Demuxer", "av_output_format %s", av_output_format->name);
+    }
+
+_CLEAR_RES:
+    return extract_status;
 }
 
 int Demuxer::extract_audio()
@@ -80,7 +100,7 @@ int Demuxer::extract_audio()
     {
         LOGD("Demuxer", "audio_output_format is null");
         extract_status = -1;
-        //可以再想想 为什么goto这块有问题呢
+        // 可以再想想 为什么goto这块有问题呢
         goto _CLEAR_RES;
     }
 
