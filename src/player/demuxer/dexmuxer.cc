@@ -119,7 +119,8 @@ int Demuxer::extract_video(const std::string &save_video_data_file_path)
                 LOGD("Demuxer", "decode frame success, pts: %lld, format: %d", av_frame->pts, av_frame->format);
                 int y_size = av_frame->width * av_frame->height;
                 int uv_size = y_size / 4;
-                for(int i = 0; i < av_frame->height; i++) {
+                for (int i = 0; i < av_frame->height; i++)
+                {
                     write(video_file_fd, av_frame->data[0] + i * av_frame->linesize[0], av_frame->width);
                 }
                 for (int i = 0; i < av_frame->height / 2; i++)
@@ -163,16 +164,83 @@ int Demuxer::extract_audio(const std::string &save_audio_data_file_path)
     }
 
     AVStream *audio_av_stream = av_format_context_->streams[audio_index];
-    const char* audio_code_name = avcodec_get_name(audio_av_stream->codecpar->codec_id);
+    const char *audio_code_name = avcodec_get_name(audio_av_stream->codecpar->codec_id);
     AVFormatContext *audio_output_format_context = avformat_alloc_context();
     LOGD("Demuxer", "audio_code_name: %s", audio_code_name);
-    AVOutputFormat  *audio_output_format = av_guess_format(audio_code_name, audio_code_name, audio_code_name);
-    if(audio_output_format == nullptr) {
-         LOGD("Demuxer", "audio_output_format is null");
-         avformat_free_context(audio_output_format_context);
-         audio_output_format_context = nullptr;
-         audio_output_format = nullptr;
-         return -1;
+    std::string audio_pre_str = "output.";
+    std::string audio_out_put_file = audio_pre_str.append(audio_code_name);
+    AVOutputFormat *audio_output_format = av_guess_format(nullptr, audio_out_put_file.c_str(), nullptr);
+    if (audio_output_format == nullptr)
+    {
+        LOGD("Demuxer", "audio_output_format is null");
+        avformat_free_context(audio_output_format_context);
+        audio_output_format_context = nullptr;
+        audio_output_format = nullptr;
+        return -1;
     }
+
+    audio_output_format_context->oformat = audio_output_format;
+
+    AVStream *audio_out_put_stream = avformat_new_stream(audio_output_format_context, nullptr);
+    avcodec_parameters_copy(audio_out_put_stream->codecpar, audio_av_stream->codecpar);
+    audio_out_put_stream->codecpar->codec_tag = 0;
+    std::string save_out_put_audio_file_pre = "../local_log/";
+    std::string save_out_put_audio_file = save_out_put_audio_file_pre.append(audio_out_put_file);
+    int ret = avio_open2(&audio_output_format_context->pb, save_out_put_audio_file.c_str(), AVIO_FLAG_WRITE, nullptr, nullptr);
+    if (ret < 0)
+    {
+        char error_buffer[AV_ERROR_MAX_STRING_SIZE] = {0};
+        av_strerror(ret, error_buffer, sizeof(error_buffer));
+        LOGD("Demuxer", "avio io open error: %s", error_buffer);
+
+        avformat_free_context(audio_output_format_context);
+        audio_output_format_context = nullptr;
+        audio_output_format = nullptr;
+        return -1;
+    }
+
+    ret = avformat_write_header(audio_output_format_context, nullptr);
+    if (ret < 0)
+    {
+
+        char error_buffer[AV_ERROR_MAX_STRING_SIZE] = {0};
+        av_strerror(ret, error_buffer, sizeof(error_buffer));
+        LOGD("Demuxer", "avformat write header error %s", error_buffer);
+
+        avformat_free_context(audio_output_format_context);
+        audio_output_format_context = nullptr;
+        audio_output_format = nullptr;
+        if (audio_output_format_context->pb != nullptr)
+        {
+            avio_close(audio_output_format_context->pb);
+        }
+        return -1;
+    }
+
+    AVPacket av_packet;
+    while (av_read_frame(av_format_context_, &av_packet) >= 0)
+    {
+        if (av_packet.stream_index == audio_index)
+        {
+            av_packet.pts = av_rescale_q_rnd(av_packet.pts, audio_av_stream->time_base, audio_out_put_stream->time_base, static_cast<AVRounding>(AV_ROUND_NEAR_INF | AV_ROUND_PASS_MINMAX));
+            av_packet.dts = av_packet.pts;
+            av_packet.duration = av_rescale_q(av_packet.duration, audio_av_stream->time_base, audio_out_put_stream->time_base);
+            av_packet.stream_index = 0;
+            av_packet.pos = -1;
+            av_interleaved_write_frame(audio_output_format_context, &av_packet);
+        }
+        av_packet_unref(&av_packet);
+    }
+    av_write_trailer(audio_output_format_context);
+
+    LOGD("Demuxer", "extract_audio_success");
+    if (audio_output_format_context->pb != nullptr)
+    {
+        avio_close(audio_output_format_context->pb);
+    }
+    avformat_free_context(audio_output_format_context);
+    audio_output_format_context = nullptr;
+    audio_output_format = nullptr;
+
     return 0;
 }
