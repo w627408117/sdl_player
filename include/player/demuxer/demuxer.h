@@ -21,7 +21,7 @@ namespace wyan
             Demuxer(const std::string &media_file_path);
             ~Demuxer();
 
-            int extract_audio(const std::string &save_video_data_file_path);
+            int extract_audio();
             int extract_video(const std::string &save_audio_data_file_path);
 
         private:

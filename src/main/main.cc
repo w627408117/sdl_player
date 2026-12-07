@@ -37,7 +37,7 @@ int main()
 
     wyan::demuxer::Demuxer dexmuxer("../media_test_20s.mp4");
     // dexmuxer.extract_video("../local_log/media_test_20s.yuv");
-    dexmuxer.extract_audio("../local_log/media_test_20s.pcm");
+    dexmuxer.extract_audio();
 
     // int ret = avpriv_io_delete("../local_log/log.txt");
     // char err_buf[AV_ERROR_MAX_STRING_SIZE] = {0};
