@@ -9,6 +9,7 @@ extern "C"
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 #include <libavutil/opt.h>
+#include "ffmpeg/ffmpeg_headers/libavcodec/bsf.h"
 }
 
 namespace wyan

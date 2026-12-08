@@ -1,6 +1,5 @@
 #include "player/demuxer/demuxer.h"
-#include <unistd.h>
-#include <fcntl.h>
+
 
 using namespace wyan::demuxer;
 
