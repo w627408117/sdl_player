@@ -29,6 +29,7 @@ int Demuxer::extract_video()
 {
     LOGD("Demuxer", "extract_video");
     int extract_status = 0;
+    int ret = 0;
     if (av_format_context_ == nullptr)
     {
         LOGD("Demuxer", "open media file failed");
@@ -47,8 +48,12 @@ int Demuxer::extract_video()
     LOGD("Demuxer", "avcodec_name %s", avcodec_name);
     std::string video_pre_str = "output.";
     std::string video_out_put_file = video_pre_str.append(avcodec_name);
+    std::string save_out_put_video_file_pre = "../local_log/";
+    std::string save_out_put_video_file = save_out_put_video_file_pre.append(video_out_put_file);
     AVOutputFormat *av_output_format = nullptr;
     AVFormatContext *output_format_context = avformat_alloc_context();
+    AVStream *output_stream = nullptr;
+    AVPacket av_packet;
     if (output_format_context == nullptr)
     {
         LOGD("Demuxer", "av format context alloc fail");
@@ -57,13 +62,71 @@ int Demuxer::extract_video()
     }
 
     av_output_format = av_guess_format(nullptr, video_out_put_file.c_str(), nullptr);
-    if(av_output_format == nullptr) {
-        LOGD("Demuxer", "av_output_format == nullptr");
-    } else {
-        LOGD("Demuxer", "av_output_format %s", av_output_format->name);
+    if (av_output_format == nullptr)
+    {
+        LOGD("Demuxer", "av output format is nullptr");
+        extract_status = -1;
+        goto _CLEAR_RES;
+    }
+    output_format_context->oformat = av_output_format;
+
+    output_stream = avformat_new_stream(output_format_context, nullptr);
+    if (output_stream == nullptr)
+    {
+        LOGD("Demuxer", "av output stream alloc is nullptr");
+        extract_status = -1;
+        goto _CLEAR_RES;
     }
 
+    avcodec_parameters_copy(output_stream->codecpar, video_input_stream->codecpar);
+    output_stream->codecpar->codec_tag = 0;
+
+    ret = avio_open2(&output_format_context->pb, save_out_put_video_file.c_str(), AVIO_FLAG_WRITE, nullptr, nullptr);
+    if (ret < 0)
+    {
+        char buffer[AV_ERROR_MAX_STRING_SIZE] = {0};
+        av_strerror(ret, buffer, sizeof(buffer));
+        LOGD("Demuxer", "open output stream file error msg: %s", buffer);
+        goto _CLEAR_RES;
+    }
+
+    ret = avformat_write_header(output_format_context, nullptr);
+    if (ret < 0)
+    {
+        char buffer[AV_ERROR_MAX_STRING_SIZE] = {0};
+        av_strerror(ret, buffer, sizeof(buffer));
+        LOGD("Demuxer", "av format write header error msg: %s", buffer);
+        goto _CLEAR_RES;
+    }
+
+    while (av_read_frame(av_format_context_, &av_packet))
+    {
+        if (av_packet.stream_index == video_index)
+        {
+            av_packet.pts = av_rescale_q_rnd(av_packet.pts, video_input_stream->time_base, output_stream->time_base, static_cast<AVRounding>(AV_ROUND_NEAR_INF | AV_ROUND_PASS_MINMAX));
+            av_packet.dts = av_rescale_q_rnd(av_packet.dts, video_input_stream->time_base, output_stream->time_base, static_cast<AVRounding>(AV_ROUND_NEAR_INF | AV_ROUND_PASS_MINMAX));
+            av_packet.duration = av_rescale_q(av_packet.duration, video_input_stream->time_base, output_stream->time_base);
+            av_packet.stream_index = 0;
+            av_packet.pos = -1;
+            av_interleaved_write_frame(output_format_context, &av_packet);
+        }
+        av_packet_unref(&av_packet);
+    }
+
+    av_write_trailer(output_format_context);
+
 _CLEAR_RES:
+    LOGD("Demuxer", "extract_video_success");
+    if (output_format_context->pb != nullptr)
+    {
+        avio_close(output_format_context->pb);
+    }
+
+    if (output_format_context != nullptr)
+    {
+        avformat_free_context(output_format_context);
+        output_format_context = nullptr;
+    }
     return extract_status;
 }
 
