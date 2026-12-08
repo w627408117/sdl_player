@@ -5,6 +5,7 @@ using namespace wyan::demuxer;
 
 Demuxer::Demuxer(const std::string &media_file_path)
 {
+    av_log_set_level(AV_LOG_DEBUG);
     int ret = avformat_open_input(&av_format_context_, media_file_path.c_str(), nullptr, nullptr);
     if (ret < 0)
     {
