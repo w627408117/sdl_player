@@ -45,8 +45,8 @@ int main()
     // av_strerror(ret, err_buf, sizeof(err_buf));
     // std::cout << "error : " << err_buf << std::endl;
 
-    wyan::remux::Remux remux;
-    remux.remux("../media_test_20s.mp4", "../local_log/output.mov");
+    // wyan::remux::Remux remux;
+    // remux.remux("../media_test_20s.mp4", "../local_log/output.mov");
 
     return EXIT_SUCCESS;
 } 
