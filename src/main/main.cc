@@ -7,6 +7,7 @@
 #include <libavformat/avformat.h>
 #include "player/remux/remux.h"
 #include "player/cut/cut_media.h"
+#include "player/encode/encode_video.h"
 
 int main()
 {
@@ -49,7 +50,11 @@ int main()
     // wyan::remux::Remux remux;
     // remux.remux("../media_test_20s.mp4", "../local_log/output.mov");
 
-    wyan::cut::CutMedia cut_media;
-    cut_media.cut_media("../media_test_20s.mp4", "../local_log/output.mov", 2, 10);
+    // wyan::cut::CutMedia cut_media;
+    // cut_media.cut_media("../media_test_20s.mp4", "../local_log/output.mov", 2, 10);
+
+    wyan::encode::EncodeVideo encode_video;
+    encode_video.encode_video("../local_log/output.h264", "libx264");
+    
     return EXIT_SUCCESS;
 }

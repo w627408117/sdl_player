@@ -19,7 +19,7 @@ namespace wyan
             Remux() = default;
             ~Remux() = default;
 
-            int remux(std::string src_media_file, std::string dst_media_file);
+            int remux(const std::string& src_media_file, const std::string& dst_media_file);
         };
     }
 }

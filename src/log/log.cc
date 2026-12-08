@@ -49,7 +49,7 @@ void Log::log_d(const std::string &tag, const std::string &file_name, const char
     va_start(args, fmt);
     vsnprintf(buffer, sizeof(buffer), fmt, args);
     va_end(args);
-    write_log("[" + tag + "] [I] [" + file_name + "] " + std::string(buffer));
+    write_log("[" + tag + "] [D] [" + file_name + "] " + std::string(buffer));
 }
 
 void Log::log_w(const std::string &tag, const std::string &file_name, const char *fmt, ...)
@@ -59,7 +59,7 @@ void Log::log_w(const std::string &tag, const std::string &file_name, const char
     va_start(args, fmt);
     vsnprintf(buffer, sizeof(buffer), fmt, args);
     va_end(args);
-    write_log("[" + tag + "] [I] [" + file_name + "] " + std::string(buffer));
+    write_log("[" + tag + "] [W] [" + file_name + "] " + std::string(buffer));
 }
 
 void Log::log_e(const std::string &tag, const std::string &file_name, const char *fmt, ...)
@@ -69,7 +69,7 @@ void Log::log_e(const std::string &tag, const std::string &file_name, const char
     va_start(args, fmt);
     vsnprintf(buffer, sizeof(buffer), fmt, args);
     va_end(args);
-    write_log("[" + tag + "] [I] [" + file_name + "] " + std::string(buffer));
+    write_log("[" + tag + "] [E] [" + file_name + "] " + std::string(buffer));
 }
 
 ssize_t Log::write_log(const std::string &msg)

@@ -2,7 +2,7 @@
 
 using namespace wyan::remux;
 
-int Remux::remux(std::string src_media_file, std::string dst_media_file)
+int Remux::remux(const std::string& src_media_file, const std::string& dst_media_file)
 {
     av_log_set_level(AV_LOG_DEBUG);
 
