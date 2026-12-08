@@ -50,6 +50,7 @@ int Demuxer::extract_video()
     std::string video_out_put_file = video_pre_str.append(avcodec_name);
     std::string save_out_put_video_file_pre = "../local_log/";
     std::string save_out_put_video_file = save_out_put_video_file_pre.append(video_out_put_file);
+    LOGD("Demuxer", "save_out_put_video_file: %s", save_out_put_video_file.c_str());
     AVOutputFormat *av_output_format = nullptr;
     AVFormatContext *output_format_context = avformat_alloc_context();
     AVStream *output_stream = nullptr;
@@ -99,7 +100,7 @@ int Demuxer::extract_video()
         goto _CLEAR_RES;
     }
 
-    while (av_read_frame(av_format_context_, &av_packet))
+    while (av_read_frame(av_format_context_, &av_packet) >= 0)
     {
         if (av_packet.stream_index == video_index)
         {
