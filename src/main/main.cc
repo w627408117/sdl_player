@@ -8,6 +8,7 @@
 #include "player/remux/remux.h"
 #include "player/cut/cut_media.h"
 #include "player/encode/encode_video.h"
+#include "player/encode/encode_audio.h"
 
 int main()
 {
@@ -53,8 +54,10 @@ int main()
     // wyan::cut::CutMedia cut_media;
     // cut_media.cut_media("../media_test_20s.mp4", "../local_log/output.mov", 2, 10);
 
-    wyan::encode::EncodeVideo encode_video;
-    encode_video.encode_video("../local_log/output.h264", "libx264");
-    
+    // wyan::encode::EncodeVideo encode_video;
+    // encode_video.encode_video("../local_log/output.h264", "libx264");
+
+     wyan::audio::EncodeAudio encodec_audio;
+    encodec_audio.encode_audio("../local_log/output.aac", "aac");
     return EXIT_SUCCESS;
 }
