@@ -22,7 +22,7 @@ static int encode_v(AVCodecContext *ctx, AVFrame *frame, AVPacket *packet, FILE 
         }
         else if (ret < 0)
         {
-            return -1; // 退出tkyc
+            return -1;
         }
 
         fwrite(packet->data, 1, packet->size, out);
@@ -164,7 +164,7 @@ int EncodeVideo::encode_video(const std::string &dst_media_file, const std::stri
 
 _CLEAR_RES:
 
-    if (av_codec_context == nullptr)
+    if (av_codec_context)
     {
         avcodec_free_context(&av_codec_context);
     }
