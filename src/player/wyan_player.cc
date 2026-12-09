@@ -166,7 +166,7 @@ static int packet_queue_put_private(PacketQueue *q, AVPacket *pkt)
     int ret = 0;
 
     pkt1.packet = pkt;
-    ret = av_fifo_generic_write(q->pkt_list, &pkt1, sizeof(MyAVPacketList), nullptr);
+    ret = av_fifo_generic_write(q->pkt_list, &pkt1, sizeof(pkt1), nullptr);
     if (ret < 0)
     {
         return ret;
@@ -204,6 +204,168 @@ static int packet_queue_put(PacketQueue *q, AVPacket *pkt)
     return ret;
 }
 
+static int packet_queue_get(PacketQueue *q, AVPacket *pkt, int block)
+{
+    MyAVPacketList pkt1;
+    int ret;
+
+    SDL_LockMutex(q->mutex);
+    for (;;)
+    {
+        ret = av_fifo_generic_read(q->pkt_list, &pkt1, sizeof(pkt1), nullptr);
+        if (ret >= 0)
+        {
+            q->nb_packets--;
+            q->size -= pkt1.packet->size + sizeof(pkt1);
+            q->duration -= pkt1.packet->duration;
+            av_packet_move_ref(pkt, pkt1.packet);
+            av_packet_free(&pkt1.packet);
+            ret = 1;
+            break;
+        }
+        else if (!block)
+        {
+            ret = 0;
+            break;
+        }
+        else
+        {
+            SDL_CondWait(q->cond, q->mutex);
+        }
+    }
+    SDL_UnlockMutex(q->mutex);
+    return ret;
+}
+
+static void packet_queue_flush(PacketQueue *q)
+{
+    MyAVPacketList pkt1;
+
+    SDL_LockMutex(q->mutex);
+    while (av_fifo_generic_read(q->pkt_list, &pkt1, sizeof(MyAVPacketList), nullptr) >= 0)
+    {
+        av_packet_free(&pkt1.packet);
+    }
+    q->nb_packets = 0;
+    q->size = 0;
+    q->duration = 0;
+    SDL_UnlockMutex(q->mutex);
+}
+
+static void packet_queue_destroy(PacketQueue *q)
+{
+    packet_queue_flush(q);
+    av_fifo_freep(&q->pkt_list);
+    SDL_DestroyMutex(q->mutex);
+    SDL_DestroyCond(q->cond);
+}
+
+static int frame_queue_init(FrameQueue *fq, int max_size)
+{
+    int i;
+    memset(fq, 0, sizeof(fq));
+    fq->mutex = SDL_CreateMutex();
+    if (!fq->mutex)
+    {
+        LOGD("player", "SDL_CreateMutex Error: %s", SDL_GetError());
+        return AVERROR(ENOMEM);
+    }
+
+    fq->cond = SDL_CreateCond();
+    if (!fq->cond)
+    {
+        LOGD("player", "SDL_CreateCond Error: %s", SDL_GetError());
+        return AVERROR(ENOMEM);
+    }
+
+    for (i = 0; i < VIDEO_PICTURE_QUEUE_SIZE; i++)
+    {
+        fq->queue[i].frame = av_frame_alloc();
+        if (!fq->queue[i].frame)
+        {
+            return AVERROR(ENOMEM);
+        }
+    }
+
+    return 0;
+}
+
+static void frame_queue_destory(FrameQueue *fq)
+{
+    int i;
+    for (i = 0; i < VIDEO_PICTURE_QUEUE_SIZE; i++)
+    {
+        Frame *vp = &fq->queue[i];
+        av_frame_unref(vp->frame);
+        av_frame_free(&vp->frame);
+    }
+    SDL_DestroyMutex(fq->mutex);
+    SDL_DestroyCond(fq->cond);
+}
+
+static void frame_queue_signal(FrameQueue *fq)
+{
+    SDL_LockMutex(fq->mutex);
+    SDL_CondSignal(fq->cond);
+    SDL_UnlockMutex(fq->mutex);
+}
+
+static Frame *frame_queue_peek(FrameQueue *fq)
+{
+    return &fq->queue[fq->rindex];
+}
+
+static Frame *frame_queue_peek_writable(FrameQueue *fq)
+{
+    SDL_LockMutex(fq->mutex);
+    while (fq->size >= VIDEO_PICTURE_QUEUE_SIZE && !fq->abort)
+    {
+        SDL_CondWait(fq->cond, fq->mutex);
+    }
+    SDL_UnlockMutex(fq->mutex);
+
+    return &fq->queue[fq->windex];
+}
+
+static void frame_queue_push(FrameQueue *fq)
+{
+    if (++fq->windex == VIDEO_PICTURE_QUEUE_SIZE)
+    {
+        fq->windex = 0;
+    }
+
+    SDL_LockMutex(fq->mutex);
+    fq->size++;
+    SDL_CondSignal(fq->cond);
+    SDL_UnlockMutex(fq->mutex);
+}
+
+static void frame_queue_pop(FrameQueue *fq) {
+    Frame *vp = &fq->queue[fq->rindex];
+    av_frame_unref(vp->frame);
+    if(++fq->rindex == VIDEO_PICTURE_QUEUE_SIZE) {
+        fq->rindex = 0;
+    }
+    SDL_LockMutex(fq->mutex);
+    fq->size--;
+    SDL_CondSignal(fq->cond);
+    SDL_UnlockMutex(fq->mutex);
+}
+
+static void frame_queue_abort(FrameQueue *fq) {
+    SDL_LockMutex(fq->mutex);
+    fq->abort = 1;
+    SDL_CondSignal(fq->cond);
+    SDL_UnlockMutex(fq->mutex);
+}
+
+double get_audio_clock(VideoState *is) {
+    double pts;
+    int hw_buf_size, bytes_per_sec, n;
+
+    pts = is->audio_clock;
+    hw_buf_size = is->audio_buf_size - is->audio_buf_index;
+}
 
 
 int WyanPlayer::play(const std::string &file_path)
