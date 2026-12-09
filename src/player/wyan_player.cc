@@ -149,7 +149,62 @@ static int packet_queue_init(PacketQueue *q)
         LOGD("player", "SDL_CreateMutex(): %s", SDL_GetError());
         return AVERROR(ENOMEM);
     }
+
+    q->cond = SDL_CreateCond();
+    if (!q->cond)
+    {
+        LOGD("player", "SDL_CreateCond(): %s", SDL_GetError());
+        return AVERROR(ENOMEM);
+    }
+
+    return 0;
 }
+
+static int packet_queue_put_private(PacketQueue *q, AVPacket *pkt)
+{
+    MyAVPacketList pkt1;
+    int ret = 0;
+
+    pkt1.packet = pkt;
+    ret = av_fifo_generic_write(q->pkt_list, &pkt1, sizeof(MyAVPacketList), nullptr);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    q->nb_packets++;
+    q->size += pkt1.packet->size + sizeof(pkt1);
+    q->duration += pkt1.packet->duration;
+    SDL_CondSignal(q->cond);
+    return 0;
+}
+
+static int packet_queue_put(PacketQueue *q, AVPacket *pkt)
+{
+    AVPacket *pkt1;
+    int ret = 0;
+
+    pkt1 = av_packet_alloc();
+    if (!pkt1)
+    {
+        av_packet_unref(pkt1);
+        return -1;
+    }
+    av_packet_move_ref(pkt1, pkt);
+
+    SDL_LockMutex(q->mutex);
+    ret = packet_queue_put_private(q, pkt1);
+    SDL_UnlockMutex(q->mutex);
+
+    if (ret < 0)
+    {
+        av_packet_free(&pkt);
+    }
+
+    return ret;
+}
+
+
 
 int WyanPlayer::play(const std::string &file_path)
 {
