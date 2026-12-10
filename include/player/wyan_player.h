@@ -21,8 +21,8 @@ namespace wyan
         class WyanPlayer
         {
         public:
-            WyanPlayer();
-            ~WyanPlayer();
+            WyanPlayer() = default;
+            ~WyanPlayer() = default;
 
             int play(const std::string &file_path);
 

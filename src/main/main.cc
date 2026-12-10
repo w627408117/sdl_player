@@ -57,8 +57,8 @@ int main()
     // wyan::encode::EncodeVideo encode_video;
     // encode_video.encode_video("../local_log/output.h264", "libx264");
 
-    wyan::audio::EncodeAudio encodec_audio;
-    encodec_audio.encode_audio("../local_log/output.aac", "aac");
-    
+ 
+    wyan::player::WyanPlayer wyan_player;
+    wyan_player.play("../media_test_20s.mp4");
     return EXIT_SUCCESS;
 }
