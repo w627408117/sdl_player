@@ -988,19 +988,314 @@ int read_thread(void *arg)
 
     is->av_format_context = ic;
 
-    if(avformat_find_stream_info(ic, nullptr) < 0) {
+    if (avformat_find_stream_info(ic, nullptr) < 0)
+    {
         LOGD("player", "Couldn't find stream information");
         goto _ERROR;
     }
 
-    for(int i = 0; i < ic->nb_streams; i++) {
-        
+    for (int i = 0; i < ic->nb_streams; i++)
+    {
+        AVStream *st = ic->streams[i];
+        enum AVMediaType type = st->codecpar->codec_type;
+        if (type == AVMEDIA_TYPE_VIDEO && video_index < 0)
+        {
+            video_index = i;
+        }
+
+        if (type == AVMEDIA_TYPE_AUDIO && audio_index < 0)
+        {
+            audio_index = i;
+        }
+
+        if (video_index > -1 && audio_index > -1)
+        {
+            break;
+        }
     }
 
+    if (video_index < 0 || audio_index < 0)
+    {
+        LOGD("player", "the file must be contains audio and video stream!");
+        goto _ERROR;
+    }
+
+    if (audio_index >= 0)
+    {
+        stream_component_open(is, audio_index);
+    }
+
+    if (video_index >= 0)
+    {
+        AVStream *st = ic->streams[video_index];
+        AVCodecParameters *codecpar = st->codecpar;
+        AVRational sar = av_guess_sample_aspect_ratio(ic, st, nullptr);
+        if (codecpar->width)
+        {
+            set_default_window_size(codecpar->width, codecpar->height, sar);
+        }
+        stream_component_open(is, video_index);
+    }
+
+    for (;;)
+    {
+        if (is->quit)
+        {
+            ret = -1;
+            goto _ERROR;
+        }
+
+        if (is->audioq.size > MAX_QUEUE_SIZE || is->videoq.size > MAX_QUEUE_SIZE)
+        {
+            SDL_Delay(10);
+            continue;
+        }
+
+        ret = av_read_frame(is->av_format_context, pkt);
+        if (ret < 0)
+        {
+            if (is->av_format_context->pb->error == 0)
+            {
+                SDL_Delay(100);
+                continue;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        if (pkt->stream_index == is->video_index)
+        {
+            packet_queue_put(&is->videoq, pkt);
+        }
+        else if (pkt->stream_index == is->audio_index)
+        {
+            packet_queue_put(&is->audioq, pkt);
+        }
+        else
+        {
+            av_packet_unref(pkt);
+        }
+    }
+
+    while (!is->quit)
+    {
+        SDL_Delay(100);
+    }
+    ret = 0;
+
 _ERROR:
+    if (pkt)
+    {
+        av_packet_free(&pkt);
+    }
+
+    if (ret != 0)
+    {
+        SDL_Event event;
+        event.type = FF_QUIT_EVENT;
+        event.user.data1 = is;
+        SDL_PushEvent(&event);
+    }
+
     return ret;
+}
+
+static void stream_component_close(VideoState *is, int stream_index)
+{
+    AVFormatContext *ic = is->av_format_context;
+    AVCodecParameters *codecpar;
+
+    if (stream_index < 0 || stream_index >= ic->nb_streams)
+    {
+        return;
+    }
+
+    codecpar = ic->streams[stream_index]->codecpar;
+
+    switch (codecpar->codec_type)
+    {
+    case AVMEDIA_TYPE_AUDIO:
+        SDL_CloseAudio();
+        swr_free(&is->audio_swr_ctx);
+        av_free(&is->audio_buf);
+        is->audio_buf = nullptr;
+        break;
+    case AVMEDIA_TYPE_VIDEO:
+        frame_queue_abort(&is->pictq);
+        frame_queue_signal(&is->pictq);
+        SDL_WaitThread(is->decodec_tid, nullptr);
+        is->decodec_tid = nullptr;
+        break;
+    default:
+        break;
+    }
+}
+
+static void stream_close(VideoState *is)
+{
+    SDL_WaitThread(is->read_tid, nullptr);
+
+    if (is->audio_index >= 0)
+    {
+        stream_component_close(is, is->audio_index);
+    }
+
+    if (is->video_index >= 0)
+    {
+        stream_component_close(is, is->video_index);
+    }
+
+    avformat_close_input(&is->av_format_context);
+
+    packet_queue_destroy(&is->videoq);
+    packet_queue_destroy(&is->audioq);
+
+    frame_queue_destory(&is->pictq);
+
+    av_free(is->file_name);
+    if (is->texture)
+    {
+        SDL_DestroyTexture(is->texture);
+    }
+
+    av_free(is);
+}
+
+static VideoState *stream_open(const char *filename)
+{
+    VideoState *is;
+
+    is = (VideoState *)av_mallocz(sizeof(VideoState));
+    if (!is)
+    {
+        LOGD("player", "NO MEMORY");
+        return nullptr;
+    }
+
+    is->audio_index = is->video_index = -1;
+    is->file_name = av_strdup(filename);
+    if (!is->file_name)
+    {
+        goto _ERROR;
+    }
+
+    is->ytop = 0;
+    is->xleft = 0;
+
+    if (packet_queue_init(&is->videoq) < 0 || packet_queue_init(&is->audioq) < 0)
+    {
+        goto _ERROR;
+    }
+
+    if (frame_queue_init(&is->pictq, VIDEO_PICTURE_QUEUE_SIZE) < 0)
+    {
+        goto _ERROR;
+    }
+
+    is->av_sync_type = av_sync_type;
+
+    is->read_tid = SDL_CreateThread(read_thread, "read_thread", is);
+    if (!is->read_tid)
+    {
+        LOGD("player", "SDL_CreateThread(): %s", SDL_GetError());
+        goto _ERROR;
+    }
+
+    schedule_refresh(is, 40);
+    return is;
+
+_ERROR:
+    stream_close(is);
+    return nullptr;
+}
+
+static void do_exit(VideoState *is)
+{
+    if (is)
+    {
+        stream_close(is);
+    }
+
+    if (renderer)
+    {
+        SDL_DestroyRenderer(renderer);
+    }
+
+    if (win)
+    {
+        SDL_DestroyWindow(win);
+    }
+
+    SDL_Quit();
+    LOGD("player", "quit");
+    exit(0);
+}
+
+static void sdl_event_loop(VideoState *is)
+{
+    SDL_Event event;
+    for (;;)
+    {
+        SDL_WaitEvent(&event);
+        switch (event.type)
+        {
+        case FF_QUIT_EVENT:
+            break;
+        case SDL_QUIT:
+            is->quit = 1;
+            do_exit(is);
+            break;
+        case FF_REFRESH_EVENT:
+            video_refresh_timer(event.user.data1);
+            break;
+        default:
+            break;
+        }
+    }
 }
 
 int WyanPlayer::play(const std::string &file_path)
 {
+    int ret = 0;
+    int flags = 0;
+    VideoState *is;
+
+    av_log_set_level(AV_LOG_DEBUG);
+
+    flags = SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER;
+    if (SDL_Init(flags))
+    {
+        LOGD("player", "Could not initialize SDL - %s", SDL_GetError());
+        exit(1);
+    }
+
+    win = SDL_CreateWindow("Media Player",
+                           SDL_WINDOWPOS_UNDEFINED,
+                           SDL_WINDOWPOS_UNDEFINED,
+                           default_width, default_height,
+                           SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
+
+    if (win)
+    {
+        renderer = SDL_CreateRenderer(win, -1, 0);
+    }
+
+    if (!win || !renderer)
+    {
+        LOGD("player", "Failed to create window or renderer");
+        do_exit(nullptr);
+    }
+
+    is = stream_open(file_path.c_str());
+    if (!is)
+    {
+        LOGD("player", "Failed to initialize VideoState!");
+        do_exit(nullptr);
+    }
+
+    sdl_event_loop(is);
+
+    return ret;
 }
