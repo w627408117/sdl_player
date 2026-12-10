@@ -112,7 +112,7 @@ typedef struct VideoState
     SDL_Thread *read_tid;
     SDL_Thread *decodec_tid;
 
-    int quie;
+    int quit;
 
 } VideoState;
 
@@ -507,20 +507,497 @@ int audio_decode_frame(VideoState *is)
                 LOGD("player", "Failed to receive frame from decoder!");
                 goto _OUT;
             }
-        }
 
-        if (!is->audio_swr_ctx)
-        {
-            uint64_t in_ch_layout = is->audio_ctx->channel_layout;
-            uint64_t out_ch_layout = in_ch_layout;
-
-            if (is->audio_ctx->sample_fmt != AV_SAMPLE_FMT_S16)
+            if (!is->audio_swr_ctx)
             {
+                uint64_t in_ch_layout = is->audio_ctx->channel_layout;
+                uint64_t out_ch_layout = in_ch_layout;
+
+                if (is->audio_ctx->sample_fmt != AV_SAMPLE_FMT_S16)
+                {
+                    swr_alloc_set_opts(is->audio_swr_ctx, out_ch_layout,
+                                       AV_SAMPLE_FMT_S16, is->audio_ctx->sample_rate, in_ch_layout,
+                                       is->audio_ctx->sample_fmt, is->audio_ctx->sample_rate, 0, nullptr);
+
+                    swr_init(is->audio_swr_ctx);
+                }
             }
+
+            if (is->audio_swr_ctx)
+            {
+                const uint8_t **in = (const uint8_t **)is->audio_frame.extended_data;
+                uint8_t **out = &is->audio_buf;
+                int out_count = is->audio_frame.nb_samples + 256;
+                int out_size = av_samples_get_buffer_size(nullptr, is->audio_frame.channels, out_count, AV_SAMPLE_FMT_S16, 0);
+                len2 = swr_convert(is->audio_swr_ctx, out, out_count, in, is->audio_frame.channels);
+                data_size = len2 * is->audio_frame.channels * av_get_bytes_per_sample(AV_SAMPLE_FMT_S16);
+            }
+
+            if (!isnan(is->audio_frame.pts))
+            {
+                is->audio_clock = is->audio_frame.pts + (double)is->audio_frame.nb_samples / is->audio_frame.sample_rate;
+            }
+            else
+            {
+                is->audio_clock = NAN;
+            }
+            av_frame_unref(&is->audio_frame);
+            return data_size;
         }
     }
 
 _OUT:
+    return ret;
+}
+
+void sdl_auido_callback(void *userdata, Uint8 *stream, int len)
+{
+    VideoState *is = (VideoState *)userdata;
+    int len1 = 0;
+    int audio_size = 0;
+
+    while (len > 0)
+    {
+        if (is->audio_buf_index >= is->audio_buf_size)
+        {
+            audio_size = audio_decode_frame(is);
+            if (audio_size < 0)
+            {
+                is->audio_buf_size = SDL_AUDIO_BUFFER_SIZE;
+                is->audio_buf = nullptr;
+            }
+            else
+            {
+                is->audio_buf_size = audio_size;
+            }
+            is->audio_buf_index = 0;
+        }
+
+        len1 = is->audio_buf_size - is->audio_buf_index;
+        if (len1 > len)
+        {
+            len1 = len;
+        }
+
+        if (is->audio_buf)
+        {
+            memcpy(stream, (uint8_t *)is->audio_buf + is->audio_buf_index, len1);
+        }
+        else
+        {
+            memset(stream, 0, len1);
+        }
+
+        len -= len1;
+        stream += len1;
+        is->audio_buf_index += len1;
+    }
+}
+
+static Uint32 sdl_refresh_timer_cb(Uint32 interval, void *opaque)
+{
+    SDL_Event event;
+    event.type = FF_REFRESH_EVENT;
+    event.user.data1 = opaque;
+    SDL_PushEvent(&event);
+    return 0;
+}
+
+static void schedule_refresh(VideoState *is, int delay)
+{
+    SDL_AddTimer(delay, sdl_refresh_timer_cb, is);
+}
+
+static int video_open(VideoState *is)
+{
+    int w, h;
+
+    w = screen_width ? screen_width : default_width;
+    h = screen_height ? screen_height : default_height;
+
+    if (!window_title)
+    {
+        window_title = input_filename;
+    }
+
+    SDL_SetWindowTitle(win, window_title);
+    SDL_SetWindowSize(win, w, h);
+    SDL_SetWindowPosition(win, screen_left, screen_top);
+
+    if (is_full_screen)
+    {
+        SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
+    }
+    SDL_ShowWindow(win);
+
+    is->width = w;
+    is->height = h;
+
+    return 0;
+}
+
+static void video_display(VideoState *is)
+{
+    Frame *vp = nullptr;
+    AVFrame *frame = nullptr;
+
+    SDL_Rect rect;
+
+    if (!is->width)
+    {
+        video_open(is);
+    }
+
+    vp = frame_queue_peek(&is->pictq);
+    frame = vp->frame;
+
+    if (!is->texture)
+    {
+        int width = frame->width;
+        int height = frame->height;
+
+        Uint32 pixformat = SDL_PIXELFORMAT_IYUV;
+
+        is->texture = SDL_CreateTexture(renderer, pixformat, SDL_TEXTUREACCESS_STREAMING, width, height);
+        if (is->texture)
+        {
+            LOGD("player", "Failed to alloct texture, NO MEMORY!");
+            return;
+        }
+    }
+
+    calculate_display_rect(&rect, is->xleft, is->ytop, is->width, is->height, vp->width, vp->height, vp->sar);
+
+    SDL_UpdateYUVTexture(is->texture,
+                         NULL,
+                         frame->data[0], frame->linesize[0],
+                         frame->data[1], frame->linesize[1],
+                         frame->data[2], frame->linesize[2]);
+
+    SDL_RenderClear(renderer);
+    SDL_RenderCopy(renderer, is->texture, nullptr, &rect);
+    SDL_RenderPresent(renderer);
+
+    frame_queue_pop(&is->pictq);
+}
+
+void video_refresh_timer(void *userdata)
+{
+    VideoState *is = (VideoState *)userdata;
+    Frame *vp = nullptr;
+
+    double actual_delay, delay, sync_threshold, ref_clock, diff;
+
+    if (is->video_st)
+    {
+        if (is->pictq.size == 0)
+        {
+            schedule_refresh(is, 1);
+        }
+        else
+        {
+            vp = frame_queue_peek(&is->pictq);
+            is->video_current_pts = vp->pts;
+            is->video_current_pts_time = av_gettime();
+            if (is->frame_last_pts == 0)
+            {
+                delay = 0;
+            }
+            else
+            {
+                delay = vp->pts - is->frame_last_pts;
+            }
+
+            if (delay <= 0 || delay >= 1.0)
+            {
+                delay = is->frame_last_delay;
+            }
+
+            is->frame_last_delay = delay;
+            is->frame_last_pts = vp->pts;
+
+            if (is->av_sync_type != AV_SYNC_VIDEO_MASTER)
+            {
+                ref_clock = get_master_clock(is);
+                diff = vp->pts - ref_clock;
+
+                sync_threshold = (delay > AV_SYNC_THRESHOLD) ? delay : AV_SYNC_THRESHOLD;
+                if (fabs(diff) < AV_NOSYNC_THRESHOLD)
+                {
+                    if (diff <= -sync_threshold)
+                    {
+                        delay = 0;
+                    }
+                    else if (diff >= sync_threshold)
+                    {
+                        delay = 2 * delay;
+                    }
+                }
+            }
+
+            is->frame_timer += delay;
+            actual_delay = is->frame_timer - (av_gettime() / 1000000.0);
+            if (actual_delay < 0.010)
+            {
+                actual_delay = 0.010;
+            }
+
+            schedule_refresh(is, (int)(actual_delay * 1000 + 0.5));
+            video_display(is);
+        }
+    }
+    else
+    {
+        schedule_refresh(is, 100);
+    }
+}
+
+static int queue_picutre(VideoState *is, AVFrame *src_frame, double pts, double duration, int64_t pos)
+{
+    Frame *vp;
+
+#if defined(DEBUG_SYNC)
+    LOGD("player", "frame_type=%c pts=%0.3f\n",
+         av_get_picture_type_char(src_frame->pict_type), pts);
+#endif
+    if (!(vp = frame_queue_peek_writable(&is->pictq)))
+    {
+        return -1;
+    }
+
+    vp->sar = src_frame->sample_aspect_ratio;
+    vp->width = src_frame->width;
+    vp->height = src_frame->height;
+    vp->format = src_frame->format;
+
+    vp->pts = pts;
+    vp->duration = duration;
+    vp->pos = pos;
+
+    av_frame_move_ref(vp->frame, src_frame);
+    frame_queue_push(&is->pictq);
+    return 0;
+}
+
+int decode_thread(void *arg)
+{
+    int ret = -1;
+
+    double pts;
+    double duration;
+
+    VideoState *is = (VideoState *)arg;
+    AVFrame *video_frame = nullptr;
+    Frame *vp = nullptr;
+
+    AVRational tb = is->video_st->time_base;
+    AVRational frame_rate = av_guess_frame_rate(is->av_format_context, is->video_st, nullptr);
+
+    video_frame = av_frame_alloc();
+
+    for (;;)
+    {
+        if (is->quit)
+        {
+            break;
+        }
+
+        if (packet_queue_get(&is->videoq, &is->video_pkt, 0) <= 0)
+        {
+            LOGD("player", "video delay 10 ms");
+            SDL_Delay(10);
+            continue;
+        }
+
+        ret = avcodec_send_packet(is->video_ctx, &is->video_pkt);
+        av_packet_unref(&is->video_pkt);
+        if (ret < 0)
+        {
+            LOGD("player", "Failed to send pkt to video decoder!");
+            goto _ERROR;
+        }
+
+        while (ret >= 0)
+        {
+            ret = avcodec_receive_frame(is->video_ctx, video_frame);
+            if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF)
+            {
+                break;
+            }
+            else if (ret < 0)
+            {
+                LOGD("player", "Failed to receive frame from video decoder!");
+                ret = -1;
+                goto _ERROR;
+            }
+
+            duration = (frame_rate.num && frame_rate.den ? av_q2d((AVRational){frame_rate.den, frame_rate.num}) : 0);
+            pts = (video_frame->pts == AV_NOPTS_VALUE) ? NAN : video_frame->pts * av_q2d(tb);
+            pts = synchronized_video(is, video_frame, pts);
+
+            queue_picutre(is, video_frame, pts, duration, video_frame->pkt_pos);
+            av_frame_unref(video_frame);
+        }
+    }
+
+    ret = 0;
+
+_ERROR:
+    av_frame_free(&video_frame);
+    return ret;
+}
+
+static int audio_open(void *opaque, uint64_t channl_layout, int wanted_nb_channels, int wanted_sample_rate)
+{
+    SDL_AudioSpec wanted_spec, spec;
+
+    wanted_spec.freq = wanted_sample_rate;
+    wanted_spec.format = AUDIO_S16SYS;
+    wanted_spec.channels = wanted_nb_channels;
+    wanted_spec.silence = 0;
+    wanted_spec.samples = SDL_AUDIO_BUFFER_SIZE;
+    wanted_spec.callback = sdl_auido_callback;
+    wanted_spec.userdata = (void *)opaque;
+
+    LOGD("player", "wanted spec: channels:%d, sample_fmt:%d, sample_rate:%d", wanted_nb_channels, AUDIO_S16SYS, wanted_sample_rate);
+
+    if (SDL_OpenAudio(&wanted_spec, &spec) < 0)
+    {
+        LOGD("player", "SDL_OpenAudio: %s", SDL_GetError());
+        return -1;
+    }
+
+    return spec.size;
+}
+
+int stream_component_open(VideoState *is, int stream_index)
+{
+    int ret = -1;
+
+    AVFormatContext *ic = is->av_format_context;
+    AVCodecContext *avctx = nullptr;
+    const AVCodec *codec = nullptr;
+
+    int sample_rate;
+    uint64_t channel_layout = -0;
+
+    AVStream *st = nullptr;
+    AVCodecID codec_id;
+
+    if (stream_index < 0 || stream_index >= ic->nb_streams)
+    {
+        return -1;
+    }
+
+    st = ic->streams[stream_index];
+    codec_id = st->codecpar->codec_id;
+
+    codec = avcodec_find_decoder(codec_id);
+    avctx = avcodec_alloc_context3(codec);
+    if (!avctx)
+    {
+        LOGD("player", "Failed to alloc avctx, NO MEMORY!");
+        goto _ERROR;
+    }
+
+    ret = avcodec_parameters_to_context(avctx, st->codecpar);
+    if (ret < 0)
+    {
+        LOGD("player", "Couldn't copy codec parameters to codec context!");
+        goto _ERROR;
+    }
+
+    ret = avcodec_open2(avctx, codec, nullptr);
+    if (ret < 0)
+    {
+        LOGD("player", "Failed to bind codecCtx and codec!");
+        goto _ERROR;
+    }
+
+    switch (avctx->codec_type)
+    {
+    case AVMEDIA_TYPE_AUDIO:
+        sample_rate = avctx->sample_rate;
+        channel_layout = avctx->channel_layout;
+
+        ret = audio_open(is, channel_layout, avctx->channels, sample_rate);
+        if (ret < 0)
+        {
+            LOGD("player", "Failed to open audio device!");
+            goto _ERROR;
+        }
+
+        is->audio_buf_size = 0;
+        is->audio_buf_index = 0;
+        is->audio_st = st;
+        is->audio_index = stream_index;
+        is->audio_ctx = avctx;
+        SDL_PauseAudio(0);
+        break;
+    case AVMEDIA_TYPE_VIDEO:
+        is->video_index = stream_index;
+        is->video_st = st;
+        is->video_ctx = avctx;
+        is->frame_timer = (double)av_gettime() / 1000000.0;
+        is->frame_last_delay = 40e-3;
+        is->video_current_pts_time = av_gettime();
+
+        is->decodec_tid = SDL_CreateThread(decode_thread, "decode_thread", is);
+        break;
+    default:
+        LOGD("player", "Unknow Codec Type: %d", avctx->codec_type);
+        break;
+    }
+
+    ret = 0;
+    goto _END;
+_ERROR:
+    if (avctx)
+    {
+        avcodec_free_context(&avctx);
+    }
+_END:
+    return ret;
+}
+
+int read_thread(void *arg)
+{
+    Uint32 pixformat;
+    int ret = -1;
+
+    int video_index = -1;
+    int audio_index = -1;
+
+    VideoState *is = (VideoState *)arg;
+    AVFormatContext *ic = nullptr;
+    AVPacket *pkt = nullptr;
+
+    pkt = av_packet_alloc();
+    if (!pkt)
+    {
+        LOGD("player", "NO MEMORY");
+        goto _ERROR;
+    }
+
+    if ((ret = avformat_open_input(&ic, is->file_name, nullptr, nullptr)) < 0)
+    {
+        char buffer[AV_ERROR_MAX_STRING_SIZE] = {0};
+        LOGD("player", "Could not open file: %s, %d(%s)", is->file_name, ret, buffer);
+        goto _ERROR;
+    }
+
+    is->av_format_context = ic;
+
+    if(avformat_find_stream_info(ic, nullptr) < 0) {
+        LOGD("player", "Couldn't find stream information");
+        goto _ERROR;
+    }
+
+    for(int i = 0; i < ic->nb_streams; i++) {
+        
+    }
+
+_ERROR:
     return ret;
 }
 
