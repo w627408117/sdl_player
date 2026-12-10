@@ -1,6 +1,9 @@
 #include "player/wyan_player.h"
 #include <SDL2/SDL.h>
 #include <iostream>
+#include <cmath>
+#include <cstring>
+#include <cstdint>
 #include "log/log.h"
 
 using namespace wyan::player;
@@ -10,9 +13,6 @@ using namespace wyan::player;
 
 #define FF_REFRESH_EVENT (SDL_USEREVENT)
 #define FF_QUIT_EVENT (SDL_USEREVENT + 1)
-
-#define VIDEO_PICTURE_QUEUE_SIZE 3
-#define SAMPLE_QUEUE_SIZE 9
 
 #define VIDEO_PICTURE_QUEUE_SIZE 3
 #define SAMPLE_QUEUE_SIZE 9
@@ -90,7 +90,7 @@ typedef struct VideoState
     uint8_t *audio_buf;
     unsigned int audio_buf_size;
     unsigned int audio_buf_index;
-    AVFrame audio_frame;
+    AVFrame *audio_frame;
     AVPacket audio_pkt;
     uint8_t *audio_pkt_data;
     int audio_pkt_size;
@@ -112,7 +112,7 @@ typedef struct VideoState
     SDL_Thread *read_tid;
     SDL_Thread *decodec_tid;
 
-    int quit;
+    SDL_atomic_t quit;
 
 } VideoState;
 
@@ -135,116 +135,153 @@ static int av_sync_type = AV_SYNC_AUDIO_MASTER;
 
 static int packet_queue_init(PacketQueue *q)
 {
-    memset(q, 0, sizeof(PacketQueue));
-    q->pkt_list = av_fifo_alloc(sizeof(MyAVPacketList));
+    if (!q) return AVERROR(EINVAL);
+    memset(q, 0, sizeof(*q));
 
+    // FFmpeg 4.2.7: AVFifoBuffer 不会自动扩容，先分配若干节点，写入时仍需检查空间。
+    q->pkt_list = av_fifo_alloc(sizeof(MyAVPacketList) * 16);
     if (!q->pkt_list)
-    {
         return AVERROR(ENOMEM);
-    }
 
     q->mutex = SDL_CreateMutex();
-    if (!q->mutex)
-    {
-        LOGD("player", "SDL_CreateMutex(): %s", SDL_GetError());
+    if (!q->mutex) {
+        av_fifo_freep(&q->pkt_list);
         return AVERROR(ENOMEM);
     }
 
     q->cond = SDL_CreateCond();
-    if (!q->cond)
-    {
-        LOGD("player", "SDL_CreateCond(): %s", SDL_GetError());
+    if (!q->cond) {
+        SDL_DestroyMutex(q->mutex);
+        q->mutex = nullptr;
+        av_fifo_freep(&q->pkt_list);
         return AVERROR(ENOMEM);
     }
-
     return 0;
 }
 
 static int packet_queue_put_private(PacketQueue *q, AVPacket *pkt)
 {
-    MyAVPacketList pkt1;
-    int ret = 0;
+    if (!q || !q->pkt_list || !pkt)
+        return AVERROR(EINVAL);
 
-    pkt1.packet = pkt;
-    ret = av_fifo_generic_write(q->pkt_list, &pkt1, sizeof(pkt1), nullptr);
-    if (ret < 0)
-    {
-        return ret;
+    MyAVPacketList node;
+    node.packet = pkt;
+
+    int used = av_fifo_size(q->pkt_list);
+    int space = av_fifo_space(q->pkt_list);
+    if (used < 0 || space < 0)
+        return AVERROR_INVALIDDATA;
+
+    if (space < (int)sizeof(node)) {
+        int capacity = used + space;
+        int new_capacity = FFMAX(capacity * 2, used + (int)sizeof(node));
+        int ret = av_fifo_realloc2(q->pkt_list, new_capacity);
+        if (ret < 0)
+            return ret;
     }
 
+    int ret = av_fifo_generic_write(q->pkt_list, &node, sizeof(node), nullptr);
+    if (ret < 0)
+        return ret;
+
     q->nb_packets++;
-    q->size += pkt1.packet->size + sizeof(pkt1);
-    q->duration += pkt1.packet->duration;
+    q->size += pkt->size + (int)sizeof(node);
+    q->duration += pkt->duration;
     SDL_CondSignal(q->cond);
     return 0;
 }
 
 static int packet_queue_put(PacketQueue *q, AVPacket *pkt)
 {
-    AVPacket *pkt1;
-    int ret = 0;
+    if (!q || !q->mutex || !pkt)
+        return AVERROR(EINVAL);
 
-    pkt1 = av_packet_alloc();
-    if (!pkt1)
-    {
-        av_packet_unref(pkt1);
-        return -1;
-    }
-    av_packet_move_ref(pkt1, pkt);
+    AVPacket *owned_pkt = av_packet_alloc();
+    if (!owned_pkt)
+        return AVERROR(ENOMEM);
+
+    // 将 pkt 的引用移动到队列自己的 AVPacket；调用者的 pkt 可继续复用。
+    av_packet_move_ref(owned_pkt, pkt);
 
     SDL_LockMutex(q->mutex);
-    ret = packet_queue_put_private(q, pkt1);
+    int ret = packet_queue_put_private(q, owned_pkt);
     SDL_UnlockMutex(q->mutex);
 
-    if (ret < 0)
-    {
-        av_packet_free(&pkt);
+    if (ret < 0) {
+        // 只能释放本函数分配的 owned_pkt，不能释放调用者传入的 pkt。
+        av_packet_free(&owned_pkt);
     }
-
     return ret;
 }
 
 static int packet_queue_get(PacketQueue *q, AVPacket *pkt, int block)
 {
-    MyAVPacketList pkt1;
-    int ret;
+    if (!q || !q->mutex || !q->pkt_list || !pkt)
+        return AVERROR(EINVAL);
+
+    MyAVPacketList node = {};
+    int ret = 0;
 
     SDL_LockMutex(q->mutex);
-    for (;;)
-    {
-        ret = av_fifo_generic_read(q->pkt_list, &pkt1, sizeof(pkt1), nullptr);
-        if (ret >= 0)
-        {
+    for (;;) {
+        int fifo_bytes = av_fifo_size(q->pkt_list);
+
+        // 不能在空 FIFO 上直接 generic_read；先确认有完整节点。
+        if (fifo_bytes >= (int)sizeof(node)) {
+            ret = av_fifo_generic_read(q->pkt_list, &node, sizeof(node), nullptr);
+            if (ret < 0) {
+                SDL_UnlockMutex(q->mutex);
+                return ret;
+            }
+
+            if (!node.packet) {
+                // FIFO 节点本身已异常，避免空指针解引用和计数继续下溢。
+                LOGD("player", "packet_queue_get: FIFO node contains null AVPacket");
+                SDL_UnlockMutex(q->mutex);
+                return AVERROR_INVALIDDATA;
+            }
+
             q->nb_packets--;
-            q->size -= pkt1.packet->size + sizeof(pkt1);
-            q->duration -= pkt1.packet->duration;
-            av_packet_move_ref(pkt, pkt1.packet);
-            av_packet_free(&pkt1.packet);
+            q->size -= node.packet->size + (int)sizeof(node);
+            q->duration -= node.packet->duration;
+
+            av_packet_move_ref(pkt, node.packet);
+            av_packet_free(&node.packet);
             ret = 1;
             break;
         }
-        else if (!block)
-        {
+
+        // 队列计数与 FIFO 字节数不一致时，记录异常；不允许 nb_packets 下溢。
+        if (q->nb_packets != 0) {
+            LOGD("player", "packet queue inconsistent: nb_packets=%d fifo_bytes=%d",
+                 q->nb_packets, fifo_bytes);
+        }
+
+        if (!block) {
             ret = 0;
             break;
         }
-        else
-        {
-            SDL_CondWait(q->cond, q->mutex);
-        }
+        SDL_CondWait(q->cond, q->mutex);
     }
+
     SDL_UnlockMutex(q->mutex);
     return ret;
 }
 
 static void packet_queue_flush(PacketQueue *q)
 {
-    MyAVPacketList pkt1;
+    if (!q || !q->mutex || !q->pkt_list)
+        return;
 
+    MyAVPacketList node = {};
     SDL_LockMutex(q->mutex);
-    while (av_fifo_generic_read(q->pkt_list, &pkt1, sizeof(MyAVPacketList), nullptr) >= 0)
-    {
-        av_packet_free(&pkt1.packet);
+    while (av_fifo_size(q->pkt_list) >= (int)sizeof(node)) {
+        int ret = av_fifo_generic_read(q->pkt_list, &node, sizeof(node), nullptr);
+        if (ret < 0)
+            break;
+        if (node.packet)
+            av_packet_free(&node.packet);
+        node.packet = nullptr;
     }
     q->nb_packets = 0;
     q->size = 0;
@@ -254,59 +291,67 @@ static void packet_queue_flush(PacketQueue *q)
 
 static void packet_queue_destroy(PacketQueue *q)
 {
+    if (!q) return;
     packet_queue_flush(q);
-    av_fifo_freep(&q->pkt_list);
-    SDL_DestroyMutex(q->mutex);
-    SDL_DestroyCond(q->cond);
+    if (q->pkt_list)
+        av_fifo_freep(&q->pkt_list);
+    if (q->mutex)
+        SDL_DestroyMutex(q->mutex);
+    if (q->cond)
+        SDL_DestroyCond(q->cond);
+    q->mutex = nullptr;
+    q->cond = nullptr;
 }
 
 static int frame_queue_init(FrameQueue *fq, int max_size)
 {
-    int i;
-    memset(fq, 0, sizeof(fq));
+    if (!fq) return AVERROR(EINVAL);
+    memset(fq, 0, sizeof(*fq));
+
+    if (max_size <= 0 || max_size > FRAME_QUEUE_SIZE)
+        max_size = FRAME_QUEUE_SIZE;
+
     fq->mutex = SDL_CreateMutex();
     if (!fq->mutex)
-    {
-        LOGD("player", "SDL_CreateMutex Error: %s", SDL_GetError());
         return AVERROR(ENOMEM);
-    }
 
     fq->cond = SDL_CreateCond();
-    if (!fq->cond)
-    {
-        LOGD("player", "SDL_CreateCond Error: %s", SDL_GetError());
+    if (!fq->cond) {
+        SDL_DestroyMutex(fq->mutex);
+        fq->mutex = nullptr;
         return AVERROR(ENOMEM);
     }
 
-    for (i = 0; i < VIDEO_PICTURE_QUEUE_SIZE; i++)
-    {
+    for (int i = 0; i < max_size; ++i) {
         fq->queue[i].frame = av_frame_alloc();
-        if (!fq->queue[i].frame)
-        {
+        if (!fq->queue[i].frame) {
+            for (int j = 0; j < i; ++j)
+                av_frame_free(&fq->queue[j].frame);
+            SDL_DestroyCond(fq->cond);
+            SDL_DestroyMutex(fq->mutex);
+            fq->cond = nullptr;
+            fq->mutex = nullptr;
             return AVERROR(ENOMEM);
         }
     }
-
     return 0;
 }
 
 static void frame_queue_destory(FrameQueue *fq)
 {
-    int i;
-    for (i = 0; i < VIDEO_PICTURE_QUEUE_SIZE; i++)
-    {
-        Frame *vp = &fq->queue[i];
-        av_frame_unref(vp->frame);
-        av_frame_free(&vp->frame);
-    }
-    SDL_DestroyMutex(fq->mutex);
-    SDL_DestroyCond(fq->cond);
+    if (!fq) return;
+    for (int i = 0; i < FRAME_QUEUE_SIZE; ++i)
+        av_frame_free(&fq->queue[i].frame);
+    if (fq->mutex) SDL_DestroyMutex(fq->mutex);
+    if (fq->cond) SDL_DestroyCond(fq->cond);
+    fq->mutex = nullptr;
+    fq->cond = nullptr;
 }
 
 static void frame_queue_signal(FrameQueue *fq)
 {
     SDL_LockMutex(fq->mutex);
-    SDL_CondSignal(fq->cond);
+    SDL_CondBroadcast(fq->cond);
     SDL_UnlockMutex(fq->mutex);
 }
 
@@ -319,38 +364,42 @@ static Frame *frame_queue_peek_writable(FrameQueue *fq)
 {
     SDL_LockMutex(fq->mutex);
     while (fq->size >= VIDEO_PICTURE_QUEUE_SIZE && !fq->abort)
-    {
         SDL_CondWait(fq->cond, fq->mutex);
-    }
-    SDL_UnlockMutex(fq->mutex);
 
-    return &fq->queue[fq->windex];
+    if (fq->abort) {
+        SDL_UnlockMutex(fq->mutex);
+        return nullptr;
+    }
+
+    Frame *frame = &fq->queue[fq->windex];
+    SDL_UnlockMutex(fq->mutex);
+    return frame;
 }
 
 static void frame_queue_push(FrameQueue *fq)
 {
-    if (++fq->windex == VIDEO_PICTURE_QUEUE_SIZE)
-    {
-        fq->windex = 0;
-    }
-
     SDL_LockMutex(fq->mutex);
+    if (++fq->windex == VIDEO_PICTURE_QUEUE_SIZE)
+        fq->windex = 0;
     fq->size++;
-    SDL_CondSignal(fq->cond);
+    SDL_CondBroadcast(fq->cond);
     SDL_UnlockMutex(fq->mutex);
 }
 
 static void frame_queue_pop(FrameQueue *fq)
 {
-    Frame *vp = &fq->queue[fq->rindex];
-    av_frame_unref(vp->frame);
-    if (++fq->rindex == VIDEO_PICTURE_QUEUE_SIZE)
-    {
-        fq->rindex = 0;
-    }
     SDL_LockMutex(fq->mutex);
-    fq->size--;
-    SDL_CondSignal(fq->cond);
+    Frame *vp = &fq->queue[fq->rindex];
+    SDL_UnlockMutex(fq->mutex);
+
+    av_frame_unref(vp->frame);
+
+    SDL_LockMutex(fq->mutex);
+    if (++fq->rindex == VIDEO_PICTURE_QUEUE_SIZE)
+        fq->rindex = 0;
+    if (fq->size > 0)
+        fq->size--;
+    SDL_CondBroadcast(fq->cond);
     SDL_UnlockMutex(fq->mutex);
 }
 
@@ -358,7 +407,7 @@ static void frame_queue_abort(FrameQueue *fq)
 {
     SDL_LockMutex(fq->mutex);
     fq->abort = 1;
-    SDL_CondSignal(fq->cond);
+    SDL_CondBroadcast(fq->cond);
     SDL_UnlockMutex(fq->mutex);
 }
 
@@ -367,8 +416,11 @@ double get_audio_clock(VideoState *is)
     double pts;
     int hw_buf_size, bytes_per_sec, n;
 
+    if (!is || !is->audio_ctx || !is->audio_st)
+        return NAN;
+
     pts = is->audio_clock;
-    hw_buf_size = is->audio_buf_size - is->audio_buf_index;
+    hw_buf_size = (int)is->audio_buf_size - (int)is->audio_buf_index;
     bytes_per_sec = 0;
     n = is->audio_ctx->channels * 2;
     if (is->audio_st)
@@ -396,13 +448,13 @@ double get_external_clock(VideoState *is)
 
 double get_master_clock(VideoState *is)
 {
-    if (is->av_sync_type == AV_SYNC_VIDEO_MASTER)
+    if (is->av_sync_type == AV_SYNC_VIDEO_MASTER || !is->video_st && !is->audio_st)
     {
         return get_video_clock(is);
     }
     else if (is->av_sync_type == AV_SYNC_AUDIO_MASTER)
     {
-        return get_audio_clock(is);
+        return is->audio_st ? get_audio_clock(is) : get_video_clock(is);
     }
     else
     {
@@ -414,7 +466,7 @@ double synchronized_video(VideoState *is, AVFrame *src_frame, double pts)
 {
     double frame_delay = 0;
 
-    if (pts != 0)
+    if (!isnan(pts))
     {
         is->video_clock = pts;
     }
@@ -472,125 +524,140 @@ static void set_default_window_size(int width, int height, AVRational sar)
     default_height = rect.h;
 }
 
-int audio_decode_frame(VideoState *is)
+static int audio_decode_frame(VideoState *is)
 {
-    int ret = -1;
-    int data_size = 0;
+    if (!is || !is->audio_ctx || !is->audio_frame)
+        return AVERROR(EINVAL);
 
-    int len1, len2;
-
-    for (;;)
-    {
-        if (packet_queue_get(&is->audioq, &is->audio_pkt, 0) <= 0)
-        {
-            LOGD("player", "Could not get packet from audio queue");
-            break;
-        }
+    for (;;) {
+        int ret = packet_queue_get(&is->audioq, &is->audio_pkt, 0);
+        if (ret <= 0)
+            return -1;
 
         ret = avcodec_send_packet(is->audio_ctx, &is->audio_pkt);
         av_packet_unref(&is->audio_pkt);
-        if (ret < 0)
-        {
-            LOGD("player", "Failed to send pkt to decoder!");
-            goto _OUT;
+        if (ret < 0) {
+            LOGD("player", "avcodec_send_packet(audio) failed: %d", ret);
+            continue;
         }
 
-        while (ret >= 0)
-        {
-            ret = avcodec_receive_frame(is->audio_ctx, &is->audio_frame);
+        for (;;) {
+            ret = avcodec_receive_frame(is->audio_ctx, is->audio_frame);
             if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF)
-            {
                 break;
-            }
-            else if (ret < 0)
-            {
-                LOGD("player", "Failed to receive frame from decoder!");
-                goto _OUT;
+            if (ret < 0) {
+                LOGD("player", "avcodec_receive_frame(audio) failed: %d", ret);
+                return ret;
             }
 
-            if (!is->audio_swr_ctx)
-            {
-                uint64_t in_ch_layout = is->audio_ctx->channel_layout;
-                uint64_t out_ch_layout = in_ch_layout;
+            int channels = is->audio_frame->channels;
+            if (channels <= 0) {
+                av_frame_unref(is->audio_frame);
+                return AVERROR_INVALIDDATA;
+            }
+            int sample_rate = is->audio_frame->sample_rate > 0
+                                  ? is->audio_frame->sample_rate
+                                  : is->audio_ctx->sample_rate;
+            uint64_t in_layout = is->audio_frame->channel_layout;
+            if (!in_layout)
+                in_layout = av_get_default_channel_layout(channels);
+            uint64_t out_layout = in_layout;
 
-                if (is->audio_ctx->sample_fmt != AV_SAMPLE_FMT_S16)
-                {
-                    swr_alloc_set_opts(is->audio_swr_ctx, out_ch_layout,
-                                       AV_SAMPLE_FMT_S16, is->audio_ctx->sample_rate, in_ch_layout,
-                                       is->audio_ctx->sample_fmt, is->audio_ctx->sample_rate, 0, nullptr);
+            if (!is->audio_swr_ctx) {
+                is->audio_swr_ctx = swr_alloc_set_opts(
+                    nullptr,
+                    out_layout, AV_SAMPLE_FMT_S16, sample_rate,
+                    in_layout, (AVSampleFormat)is->audio_frame->format,
+                    sample_rate, 0, nullptr);
 
-                    swr_init(is->audio_swr_ctx);
+                if (!is->audio_swr_ctx) {
+                    av_frame_unref(is->audio_frame);
+                    return AVERROR(ENOMEM);
+                }
+                ret = swr_init(is->audio_swr_ctx);
+                if (ret < 0) {
+                    swr_free(&is->audio_swr_ctx);
+                    av_frame_unref(is->audio_frame);
+                    return ret;
                 }
             }
 
-            if (is->audio_swr_ctx)
-            {
-                const uint8_t **in = (const uint8_t **)is->audio_frame.extended_data;
-                uint8_t **out = &is->audio_buf;
-                int out_count = is->audio_frame.nb_samples + 256;
-                int out_size = av_samples_get_buffer_size(nullptr, is->audio_frame.channels, out_count, AV_SAMPLE_FMT_S16, 0);
-                len2 = swr_convert(is->audio_swr_ctx, out, out_count, in, is->audio_frame.channels);
-                data_size = len2 * is->audio_frame.channels * av_get_bytes_per_sample(AV_SAMPLE_FMT_S16);
+            int64_t delay = swr_get_delay(is->audio_swr_ctx, sample_rate);
+            int out_count = (int)av_rescale_rnd(
+                delay + is->audio_frame->nb_samples,
+                sample_rate, sample_rate, AV_ROUND_UP);
+            if (out_count <= 0)
+                out_count = is->audio_frame->nb_samples + 32;
+
+            av_freep(&is->audio_buf);
+            int line_size = 0;
+            ret = av_samples_alloc(&is->audio_buf, &line_size, channels,
+                                   out_count, AV_SAMPLE_FMT_S16, 1);
+            if (ret < 0) {
+                av_frame_unref(is->audio_frame);
+                return ret;
             }
 
-            if (!isnan(is->audio_frame.pts))
-            {
-                is->audio_clock = is->audio_frame.pts + (double)is->audio_frame.nb_samples / is->audio_frame.sample_rate;
+            uint8_t *out_planes[1] = { is->audio_buf };
+            const uint8_t **in_planes =
+                (const uint8_t **)is->audio_frame->extended_data;
+
+            // swr_convert 的输入数量是样本数，不是声道数。
+            int converted = swr_convert(is->audio_swr_ctx, out_planes, out_count,
+                                        in_planes, is->audio_frame->nb_samples);
+            if (converted < 0) {
+                av_freep(&is->audio_buf);
+                av_frame_unref(is->audio_frame);
+                return converted;
             }
-            else
-            {
+
+            int data_size = av_samples_get_buffer_size(
+                nullptr, channels, converted, AV_SAMPLE_FMT_S16, 1);
+            if (data_size < 0) {
+                av_freep(&is->audio_buf);
+                av_frame_unref(is->audio_frame);
+                return data_size;
+            }
+
+            if (is->audio_frame->pts != AV_NOPTS_VALUE) {
+                is->audio_clock = is->audio_frame->pts *
+                                  av_q2d(is->audio_st->time_base) +
+                                  (double)is->audio_frame->nb_samples / sample_rate;
+            } else {
                 is->audio_clock = NAN;
             }
-            av_frame_unref(&is->audio_frame);
+
+            av_frame_unref(is->audio_frame);
             return data_size;
         }
     }
-
-_OUT:
-    return ret;
 }
 
 void sdl_auido_callback(void *userdata, Uint8 *stream, int len)
 {
     VideoState *is = (VideoState *)userdata;
-    int len1 = 0;
-    int audio_size = 0;
+    if (!is || !stream || len <= 0) return;
 
-    while (len > 0)
-    {
-        if (is->audio_buf_index >= is->audio_buf_size)
-        {
-            audio_size = audio_decode_frame(is);
-            if (audio_size < 0)
-            {
-                is->audio_buf_size = SDL_AUDIO_BUFFER_SIZE;
-                is->audio_buf = nullptr;
+    while (len > 0) {
+        if (is->audio_buf_index >= is->audio_buf_size) {
+            int audio_size = audio_decode_frame(is);
+            if (audio_size <= 0 || !is->audio_buf) {
+                // 暂时没有可播放数据，输出静音并返回，避免 0 长度数据导致死循环。
+                memset(stream, 0, len);
+                return;
             }
-            else
-            {
-                is->audio_buf_size = audio_size;
-            }
+            is->audio_buf_size = (unsigned int)audio_size;
             is->audio_buf_index = 0;
         }
 
-        len1 = is->audio_buf_size - is->audio_buf_index;
-        if (len1 > len)
-        {
-            len1 = len;
-        }
+        int copy_size = (int)(is->audio_buf_size - is->audio_buf_index);
+        if (copy_size > len)
+            copy_size = len;
 
-        if (is->audio_buf)
-        {
-            memcpy(stream, (uint8_t *)is->audio_buf + is->audio_buf_index, len1);
-        }
-        else
-        {
-            memset(stream, 0, len1);
-        }
-
-        len -= len1;
-        stream += len1;
-        is->audio_buf_index += len1;
+        memcpy(stream, is->audio_buf + is->audio_buf_index, copy_size);
+        stream += copy_size;
+        len -= copy_size;
+        is->audio_buf_index += (unsigned int)copy_size;
     }
 }
 
@@ -659,9 +726,9 @@ static void video_display(VideoState *is)
         Uint32 pixformat = SDL_PIXELFORMAT_IYUV;
 
         is->texture = SDL_CreateTexture(renderer, pixformat, SDL_TEXTUREACCESS_STREAMING, width, height);
-        if (is->texture)
+        if (!is->texture)
         {
-            LOGD("player", "Failed to alloct texture, NO MEMORY!");
+            LOGD("player", "SDL_CreateTexture failed: %s", SDL_GetError());
             return;
         }
     }
@@ -690,7 +757,11 @@ void video_refresh_timer(void *userdata)
 
     if (is->video_st)
     {
-        if (is->pictq.size == 0)
+        SDL_LockMutex(is->pictq.mutex);
+        int pictq_size = is->pictq.size;
+        SDL_UnlockMutex(is->pictq.mutex);
+
+        if (pictq_size == 0)
         {
             schedule_refresh(is, 1);
         }
@@ -797,7 +868,7 @@ int decode_thread(void *arg)
 
     for (;;)
     {
-        if (is->quit)
+        if (SDL_AtomicGet(&is->quit))
         {
             break;
         }
@@ -872,261 +943,231 @@ static int audio_open(void *opaque, uint64_t channl_layout, int wanted_nb_channe
 
 int stream_component_open(VideoState *is, int stream_index)
 {
-    int ret = -1;
+    if (!is || !is->av_format_context)
+        return AVERROR(EINVAL);
 
     AVFormatContext *ic = is->av_format_context;
-    AVCodecContext *avctx = nullptr;
-    const AVCodec *codec = nullptr;
+    if (stream_index < 0 || stream_index >= (int)ic->nb_streams)
+        return AVERROR(EINVAL);
 
-    int sample_rate;
-    uint64_t channel_layout = -0;
-
-    AVStream *st = nullptr;
-    AVCodecID codec_id;
-
-    if (stream_index < 0 || stream_index >= ic->nb_streams)
-    {
-        return -1;
+    AVStream *st = ic->streams[stream_index];
+    const AVCodec *codec = avcodec_find_decoder(st->codecpar->codec_id);
+    if (!codec) {
+        LOGD("player", "decoder not found for stream %d", stream_index);
+        return AVERROR_DECODER_NOT_FOUND;
     }
 
-    st = ic->streams[stream_index];
-    codec_id = st->codecpar->codec_id;
-
-    codec = avcodec_find_decoder(codec_id);
-    avctx = avcodec_alloc_context3(codec);
+    AVCodecContext *avctx = avcodec_alloc_context3(codec);
     if (!avctx)
-    {
-        LOGD("player", "Failed to alloc avctx, NO MEMORY!");
-        goto _ERROR;
-    }
+        return AVERROR(ENOMEM);
 
-    ret = avcodec_parameters_to_context(avctx, st->codecpar);
+    int ret = avcodec_parameters_to_context(avctx, st->codecpar);
     if (ret < 0)
-    {
-        LOGD("player", "Couldn't copy codec parameters to codec context!");
-        goto _ERROR;
-    }
+        goto fail;
 
+    avctx->pkt_timebase = st->time_base;
     ret = avcodec_open2(avctx, codec, nullptr);
     if (ret < 0)
-    {
-        LOGD("player", "Failed to bind codecCtx and codec!");
-        goto _ERROR;
-    }
+        goto fail;
 
-    switch (avctx->codec_type)
-    {
-    case AVMEDIA_TYPE_AUDIO:
-        sample_rate = avctx->sample_rate;
-        channel_layout = avctx->channel_layout;
-
-        ret = audio_open(is, channel_layout, avctx->channels, sample_rate);
-        if (ret < 0)
-        {
-            LOGD("player", "Failed to open audio device!");
-            goto _ERROR;
+    switch (avctx->codec_type) {
+    case AVMEDIA_TYPE_AUDIO: {
+        int channels = avctx->channels;
+        if (channels <= 0) {
+            ret = AVERROR_INVALIDDATA;
+            goto fail;
         }
+        uint64_t channel_layout = avctx->channel_layout;
+        if (!channel_layout)
+            channel_layout = av_get_default_channel_layout(channels);
 
-        is->audio_buf_size = 0;
-        is->audio_buf_index = 0;
+        ret = audio_open(is, channel_layout, channels, avctx->sample_rate);
+        if (ret < 0)
+            goto fail;
+
+        is->audio_ctx = avctx;
         is->audio_st = st;
         is->audio_index = stream_index;
-        is->audio_ctx = avctx;
+        is->audio_buf_size = 0;
+        is->audio_buf_index = 0;
         SDL_PauseAudio(0);
         break;
+    }
     case AVMEDIA_TYPE_VIDEO:
-        is->video_index = stream_index;
-        is->video_st = st;
         is->video_ctx = avctx;
+        is->video_st = st;
+        is->video_index = stream_index;
         is->frame_timer = (double)av_gettime() / 1000000.0;
         is->frame_last_delay = 40e-3;
         is->video_current_pts_time = av_gettime();
-
         is->decodec_tid = SDL_CreateThread(decode_thread, "decode_thread", is);
+        if (!is->decodec_tid) {
+            ret = AVERROR(ENOMEM);
+            is->video_ctx = nullptr;
+            is->video_st = nullptr;
+            is->video_index = -1;
+            goto fail;
+        }
         break;
     default:
-        LOGD("player", "Unknow Codec Type: %d", avctx->codec_type);
-        break;
+        ret = AVERROR_DECODER_NOT_FOUND;
+        goto fail;
     }
 
-    ret = 0;
-    goto _END;
-_ERROR:
-    if (avctx)
-    {
-        avcodec_free_context(&avctx);
-    }
-_END:
+    return 0;
+
+fail:
+    avcodec_free_context(&avctx);
     return ret;
 }
 
 int read_thread(void *arg)
 {
-    Uint32 pixformat;
-    int ret = -1;
-
+    int ret = 0;
     int video_index = -1;
     int audio_index = -1;
-
     VideoState *is = (VideoState *)arg;
     AVFormatContext *ic = nullptr;
-    AVPacket *pkt = nullptr;
-
-    pkt = av_packet_alloc();
+    AVPacket *pkt = av_packet_alloc();
     if (!pkt)
-    {
-        LOGD("player", "NO MEMORY");
-        goto _ERROR;
-    }
+        return AVERROR(ENOMEM);
 
-    if ((ret = avformat_open_input(&ic, is->file_name, nullptr, nullptr)) < 0)
-    {
-        char buffer[AV_ERROR_MAX_STRING_SIZE] = {0};
-        LOGD("player", "Could not open file: %s, %d(%s)", is->file_name, ret, buffer);
-        goto _ERROR;
+    ret = avformat_open_input(&ic, is->file_name, nullptr, nullptr);
+    if (ret < 0) {
+        char errbuf[AV_ERROR_MAX_STRING_SIZE] = {0};
+        av_strerror(ret, errbuf, sizeof(errbuf));
+        LOGD("player", "avformat_open_input failed: %s", errbuf);
+        goto end;
     }
-
     is->av_format_context = ic;
 
-    if (avformat_find_stream_info(ic, nullptr) < 0)
-    {
-        LOGD("player", "Couldn't find stream information");
-        goto _ERROR;
+    ret = avformat_find_stream_info(ic, nullptr);
+    if (ret < 0) {
+        LOGD("player", "avformat_find_stream_info failed: %d", ret);
+        goto end;
     }
 
-    for (int i = 0; i < ic->nb_streams; i++)
-    {
-        AVStream *st = ic->streams[i];
-        enum AVMediaType type = st->codecpar->codec_type;
+    for (unsigned int i = 0; i < ic->nb_streams; ++i) {
+        AVMediaType type = ic->streams[i]->codecpar->codec_type;
         if (type == AVMEDIA_TYPE_VIDEO && video_index < 0)
-        {
-            video_index = i;
-        }
+            video_index = (int)i;
+        else if (type == AVMEDIA_TYPE_AUDIO && audio_index < 0)
+            audio_index = (int)i;
+    }
 
-        if (type == AVMEDIA_TYPE_AUDIO && audio_index < 0)
-        {
-            audio_index = i;
-        }
+    if (video_index < 0 && audio_index < 0) {
+        ret = AVERROR_STREAM_NOT_FOUND;
+        goto end;
+    }
 
-        if (video_index > -1 && audio_index > -1)
-        {
-            break;
+    if (audio_index >= 0) {
+        ret = stream_component_open(is, audio_index);
+        if (ret < 0) {
+            LOGD("player", "open audio stream failed: %d", ret);
+            goto end;
         }
     }
 
-    if (video_index < 0 || audio_index < 0)
-    {
-        LOGD("player", "the file must be contains audio and video stream!");
-        goto _ERROR;
-    }
-
-    if (audio_index >= 0)
-    {
-        stream_component_open(is, audio_index);
-    }
-
-    if (video_index >= 0)
-    {
+    if (video_index >= 0) {
         AVStream *st = ic->streams[video_index];
-        AVCodecParameters *codecpar = st->codecpar;
         AVRational sar = av_guess_sample_aspect_ratio(ic, st, nullptr);
-        if (codecpar->width)
-        {
-            set_default_window_size(codecpar->width, codecpar->height, sar);
+        if (st->codecpar->width > 0 && st->codecpar->height > 0)
+            set_default_window_size(st->codecpar->width, st->codecpar->height, sar);
+
+        ret = stream_component_open(is, video_index);
+        if (ret < 0) {
+            LOGD("player", "open video stream failed: %d", ret);
+            goto end;
         }
-        stream_component_open(is, video_index);
     }
 
-    for (;;)
-    {
-        if (is->quit)
-        {
-            ret = -1;
-            goto _ERROR;
-        }
+    while (!SDL_AtomicGet(&is->quit)) {
+        // 读取队列大小时必须持有各自的 mutex。
+        int audio_bytes = 0, video_bytes = 0;
+        SDL_LockMutex(is->audioq.mutex);
+        audio_bytes = is->audioq.size;
+        SDL_UnlockMutex(is->audioq.mutex);
+        SDL_LockMutex(is->videoq.mutex);
+        video_bytes = is->videoq.size;
+        SDL_UnlockMutex(is->videoq.mutex);
 
-        if (is->audioq.size > MAX_QUEUE_SIZE || is->videoq.size > MAX_QUEUE_SIZE)
-        {
+        if (audio_bytes > MAX_QUEUE_SIZE || video_bytes > MAX_QUEUE_SIZE) {
             SDL_Delay(10);
             continue;
         }
 
-        ret = av_read_frame(is->av_format_context, pkt);
-        if (ret < 0)
-        {
-            if (is->av_format_context->pb->error == 0)
-            {
-                SDL_Delay(100);
-                continue;
-            }
-            else
-            {
-                break;
-            }
+        ret = av_read_frame(ic, pkt);
+        if (ret == AVERROR_EOF) {
+            ret = 0;
+            break;
+        }
+        if (ret == AVERROR(EAGAIN)) {
+            SDL_Delay(10);
+            continue;
+        }
+        if (ret < 0) {
+            char errbuf[AV_ERROR_MAX_STRING_SIZE] = {0};
+            av_strerror(ret, errbuf, sizeof(errbuf));
+            LOGD("player", "av_read_frame failed: %s", errbuf);
+            break;
         }
 
         if (pkt->stream_index == is->video_index)
-        {
-            packet_queue_put(&is->videoq, pkt);
-        }
+            ret = packet_queue_put(&is->videoq, pkt);
         else if (pkt->stream_index == is->audio_index)
-        {
-            packet_queue_put(&is->audioq, pkt);
-        }
-        else
-        {
+            ret = packet_queue_put(&is->audioq, pkt);
+        else {
             av_packet_unref(pkt);
+            ret = 0;
+        }
+
+        if (ret < 0) {
+            LOGD("player", "packet_queue_put failed: %d", ret);
+            break;
         }
     }
 
-    while (!is->quit)
-    {
-        SDL_Delay(100);
-    }
-    ret = 0;
+    // 当前版本先保留读线程等待退出的模型；解码器 EOF flush 需要单独完善。
+    while (!SDL_AtomicGet(&is->quit))
+        SDL_Delay(50);
 
-_ERROR:
-    if (pkt)
-    {
-        av_packet_free(&pkt);
-    }
-
-    if (ret != 0)
-    {
+end:
+    av_packet_free(&pkt);
+    if (ret < 0) {
         SDL_Event event;
+        SDL_zero(event);
         event.type = FF_QUIT_EVENT;
         event.user.data1 = is;
         SDL_PushEvent(&event);
     }
-
     return ret;
 }
 
 static void stream_component_close(VideoState *is, int stream_index)
 {
-    AVFormatContext *ic = is->av_format_context;
-    AVCodecParameters *codecpar;
-
-    if (stream_index < 0 || stream_index >= ic->nb_streams)
-    {
+    if (!is || !is->av_format_context ||
+        stream_index < 0 || stream_index >= (int)is->av_format_context->nb_streams)
         return;
-    }
 
-    codecpar = ic->streams[stream_index]->codecpar;
-
-    switch (codecpar->codec_type)
-    {
+    AVMediaType type = is->av_format_context->streams[stream_index]->codecpar->codec_type;
+    switch (type) {
     case AVMEDIA_TYPE_AUDIO:
         SDL_CloseAudio();
         swr_free(&is->audio_swr_ctx);
-        av_free(&is->audio_buf);
-        is->audio_buf = nullptr;
+        av_freep(&is->audio_buf);
+        is->audio_buf_size = is->audio_buf_index = 0;
+        av_frame_free(&is->audio_frame);
+        avcodec_free_context(&is->audio_ctx);
+        is->audio_st = nullptr;
+        is->audio_index = -1;
         break;
     case AVMEDIA_TYPE_VIDEO:
         frame_queue_abort(&is->pictq);
-        frame_queue_signal(&is->pictq);
         SDL_WaitThread(is->decodec_tid, nullptr);
         is->decodec_tid = nullptr;
+        avcodec_free_context(&is->video_ctx);
+        is->video_st = nullptr;
+        is->video_index = -1;
         break;
     default:
         break;
@@ -1135,31 +1176,43 @@ static void stream_component_close(VideoState *is, int stream_index)
 
 static void stream_close(VideoState *is)
 {
-    SDL_WaitThread(is->read_tid, nullptr);
+    if (!is) return;
+
+    SDL_AtomicSet(&is->quit, 1);
+
+    if (is->audioq.mutex) {
+        SDL_LockMutex(is->audioq.mutex);
+        if (is->audioq.cond) SDL_CondBroadcast(is->audioq.cond);
+        SDL_UnlockMutex(is->audioq.mutex);
+    }
+    if (is->videoq.mutex) {
+        SDL_LockMutex(is->videoq.mutex);
+        if (is->videoq.cond) SDL_CondBroadcast(is->videoq.cond);
+        SDL_UnlockMutex(is->videoq.mutex);
+    }
+
+    if (is->read_tid) {
+        SDL_WaitThread(is->read_tid, nullptr);
+        is->read_tid = nullptr;
+    }
 
     if (is->audio_index >= 0)
-    {
         stream_component_close(is, is->audio_index);
-    }
-
     if (is->video_index >= 0)
-    {
         stream_component_close(is, is->video_index);
-    }
 
+    av_frame_free(&is->audio_frame);
+    avcodec_free_context(&is->audio_ctx);
+    avcodec_free_context(&is->video_ctx);
     avformat_close_input(&is->av_format_context);
 
     packet_queue_destroy(&is->videoq);
     packet_queue_destroy(&is->audioq);
-
     frame_queue_destory(&is->pictq);
 
-    av_free(is->file_name);
+    av_freep(&is->file_name);
     if (is->texture)
-    {
         SDL_DestroyTexture(is->texture);
-    }
-
     av_free(is);
 }
 
@@ -1175,6 +1228,17 @@ static VideoState *stream_open(const char *filename)
     }
 
     is->audio_index = is->video_index = -1;
+    av_init_packet(&is->audio_pkt);
+    is->audio_pkt.data = nullptr;
+    is->audio_pkt.size = 0;
+    av_init_packet(&is->video_pkt);
+    is->video_pkt.data = nullptr;
+    is->video_pkt.size = 0;
+    is->audio_frame = av_frame_alloc();
+    if (!is->audio_frame) {
+        av_free(is);
+        return nullptr;
+    }
     is->file_name = av_strdup(filename);
     if (!is->file_name)
     {
@@ -1242,9 +1306,10 @@ static void sdl_event_loop(VideoState *is)
         switch (event.type)
         {
         case FF_QUIT_EVENT:
-            break;
+            do_exit((VideoState *)event.user.data1);
+            return;
         case SDL_QUIT:
-            is->quit = 1;
+            SDL_AtomicSet(&is->quit, 1);
             do_exit(is);
             break;
         case FF_REFRESH_EVENT:
