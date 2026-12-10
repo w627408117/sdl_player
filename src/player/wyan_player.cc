@@ -340,10 +340,12 @@ static void frame_queue_push(FrameQueue *fq)
     SDL_UnlockMutex(fq->mutex);
 }
 
-static void frame_queue_pop(FrameQueue *fq) {
+static void frame_queue_pop(FrameQueue *fq)
+{
     Frame *vp = &fq->queue[fq->rindex];
     av_frame_unref(vp->frame);
-    if(++fq->rindex == VIDEO_PICTURE_QUEUE_SIZE) {
+    if (++fq->rindex == VIDEO_PICTURE_QUEUE_SIZE)
+    {
         fq->rindex = 0;
     }
     SDL_LockMutex(fq->mutex);
@@ -352,21 +354,175 @@ static void frame_queue_pop(FrameQueue *fq) {
     SDL_UnlockMutex(fq->mutex);
 }
 
-static void frame_queue_abort(FrameQueue *fq) {
+static void frame_queue_abort(FrameQueue *fq)
+{
     SDL_LockMutex(fq->mutex);
     fq->abort = 1;
     SDL_CondSignal(fq->cond);
     SDL_UnlockMutex(fq->mutex);
 }
 
-double get_audio_clock(VideoState *is) {
+double get_audio_clock(VideoState *is)
+{
     double pts;
     int hw_buf_size, bytes_per_sec, n;
 
     pts = is->audio_clock;
     hw_buf_size = is->audio_buf_size - is->audio_buf_index;
+    bytes_per_sec = 0;
+    n = is->audio_ctx->channels * 2;
+    if (is->audio_st)
+    {
+        bytes_per_sec = is->audio_ctx->sample_rate * n;
+    }
+    if (bytes_per_sec)
+    {
+        pts -= (double)hw_buf_size / bytes_per_sec;
+    }
+    return pts;
 }
 
+double get_video_clock(VideoState *is)
+{
+    double delta;
+    delta = (av_gettime() - is->video_current_pts_time) / 1000000.0;
+    return is->video_current_pts + delta;
+}
+
+double get_external_clock(VideoState *is)
+{
+    return av_gettime() / 1000000.0;
+}
+
+double get_master_clock(VideoState *is)
+{
+    if (is->av_sync_type == AV_SYNC_VIDEO_MASTER)
+    {
+        return get_video_clock(is);
+    }
+    else if (is->av_sync_type == AV_SYNC_AUDIO_MASTER)
+    {
+        return get_audio_clock(is);
+    }
+    else
+    {
+        return get_external_clock(is);
+    }
+}
+
+double synchronized_video(VideoState *is, AVFrame *src_frame, double pts)
+{
+    double frame_delay = 0;
+
+    if (pts != 0)
+    {
+        is->video_clock = pts;
+    }
+    else
+    {
+        pts = is->video_clock;
+    }
+
+    frame_delay = av_q2d(is->video_ctx->time_base);
+    frame_delay += src_frame->repeat_pict * (frame_delay * 0.5);
+    is->video_clock += frame_delay;
+    return pts;
+}
+
+static void calculate_display_rect(SDL_Rect *rect, int src_xleft, int src_ytop, int src_width, int src_height,
+                                   int pic_width, int pic_height, AVRational pic_sar)
+{
+    AVRational aspect_ratio = pic_sar;
+    int64_t width, height, x, y;
+
+    if (av_cmp_q(aspect_ratio, av_make_q(0, 1)) <= 0)
+    {
+        aspect_ratio = av_make_q(1, 1);
+    }
+
+    height = src_height;
+    width = av_rescale(height, aspect_ratio.num, aspect_ratio.den) & ~1;
+    if (width > src_width)
+    {
+        width = src_width;
+        height = av_rescale(width, aspect_ratio.den, aspect_ratio.num) & ~1;
+    }
+
+    x = (src_width - width) / 2;
+    y = (src_height - height) / 2;
+    rect->x = src_xleft + x;
+    rect->y = src_ytop + y;
+    rect->w = FFMAX((int)width, 1);
+    rect->h = FFMAX((int)height, 1);
+}
+
+static void set_default_window_size(int width, int height, AVRational sar)
+{
+    SDL_Rect rect;
+    int max_width = screen_width ? screen_width : INT_MAX;
+    int max_height = screen_height ? screen_height : INT_MAX;
+
+    if (max_width == INT_MAX && max_height == INT_MAX)
+    {
+        max_height = height;
+    }
+
+    calculate_display_rect(&rect, 0, 0, max_width, max_height, width, height, sar);
+    default_width = rect.w;
+    default_height = rect.h;
+}
+
+int audio_decode_frame(VideoState *is)
+{
+    int ret = -1;
+    int data_size = 0;
+
+    int len1, len2;
+
+    for (;;)
+    {
+        if (packet_queue_get(&is->audioq, &is->audio_pkt, 0) <= 0)
+        {
+            LOGD("player", "Could not get packet from audio queue");
+            break;
+        }
+
+        ret = avcodec_send_packet(is->audio_ctx, &is->audio_pkt);
+        av_packet_unref(&is->audio_pkt);
+        if (ret < 0)
+        {
+            LOGD("player", "Failed to send pkt to decoder!");
+            goto _OUT;
+        }
+
+        while (ret >= 0)
+        {
+            ret = avcodec_receive_frame(is->audio_ctx, &is->audio_frame);
+            if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF)
+            {
+                break;
+            }
+            else if (ret < 0)
+            {
+                LOGD("player", "Failed to receive frame from decoder!");
+                goto _OUT;
+            }
+        }
+
+        if (!is->audio_swr_ctx)
+        {
+            uint64_t in_ch_layout = is->audio_ctx->channel_layout;
+            uint64_t out_ch_layout = in_ch_layout;
+
+            if (is->audio_ctx->sample_fmt != AV_SAMPLE_FMT_S16)
+            {
+            }
+        }
+    }
+
+_OUT:
+    return ret;
+}
 
 int WyanPlayer::play(const std::string &file_path)
 {
