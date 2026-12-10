@@ -85,7 +85,8 @@ static int decode_write_frame(const char *outfilename, AVCodecContext *avctx,
     ret = avcodec_send_packet(avctx, pkt);
     if (ret < 0)
     {
-        fprintf(stderr, "Error while decoding frame, %s(%d)\n", av_err2str(ret), ret);
+        char buffer[AV_ERROR_MAX_STRING_SIZE] = {0};
+        LOGD("player", "Error while decoding frame, %s(%d)", av_strerror(ret, buffer, sizeof(buffer)), ret);
         return ret;
     }
 
