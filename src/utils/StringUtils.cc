@@ -48,7 +48,7 @@ bool StringUtils::EndsWith(const std::string &s, const std::string &sub)
     return s.compare(slen - len, len, sub) == 0;
 }
 
-std::vector<std::string> StringUtils::SplitString(const std::string &s, const std::string &delimiter, bool acceptEmptyString = false)
+std::vector<std::string> StringUtils::SplitString(const std::string &s, const std::string &delimiter, bool acceptEmptyString)
 {
     if (delimiter.empty())
     {
