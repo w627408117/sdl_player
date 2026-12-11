@@ -26,3 +26,11 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     SDL2
     Threads::Threads
 )
+
+message(STATUS "========== Source Files ==========")
+
+foreach(SRC ${SRC_FILES})
+    message(STATUS "${SRC}")
+endforeach()
+
+message(STATUS "==================================")

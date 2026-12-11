@@ -1,24 +1,47 @@
 #include <cstdlib>
-#include "singleton/Singleton.h"
+#include "task/TaskMgr.h"
+#include "timer/TTime.h"
 #include <iostream>
+#include <thread>
+#include <chrono>
+
+using namespace wyan::task;
+using namespace wyan::timer;
 
 
-class A: public wyan::base::NonCopyable {
-    public:
-        A() = default;
-        ~A() = default;
+void TestTask()
+{
+    TaskPtr task1 = std::make_shared<Task>([](const TaskPtr &task)
+                                           { std::cout << "task1 interval:" << 1000 << " now:" << TTime::NowMs() << std::endl; }, 1000);
 
-        void Print()
-        {
-            std::cout << "This is A!!!" << std::endl;
-        }
-};
+    TaskPtr task2 = std::make_shared<Task>([](const TaskPtr &task)
+                                           {
+                                                std::cout << "task2 interval:" << 1000<< " now:"<< TTime::NowMs() << std::endl;
+                                                task->Restart(); },
+                                           1000);
+    TaskPtr task3 = std::make_shared<Task>([](const TaskPtr &task)
+                                           {
+                                                std::cout << "task3 interval:" << 500<< " now:"<< TTime::NowMs() << std::endl;
+                                                task->Restart(); },
+                                           500);
+    TaskPtr task4 = std::make_shared<Task>([](const TaskPtr &task)
+                                           {
+        std::cout << "task4 interval:" << 30000 << " now:" << TTime::NowMs() << std::endl;
+        task->Restart(); }, 30000);
 
-
-#define sA wyan::base::Singleton<A>::Instance()
+    sTaskMgr->Add(task1);
+    sTaskMgr->Add(task2);
+    sTaskMgr->Add(task3);
+    sTaskMgr->Add(task4);
+}
 
 int main()
 {
-    sA->Print();
+    TestTask();
+    while (1)
+    {
+        sTaskMgr->OnWork();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
     return EXIT_SUCCESS;
 }
