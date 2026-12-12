@@ -34,6 +34,6 @@ namespace wyan
                 RotatType rotate_type_{kRotateNone};
         };
 
-        using FileLogPtr = std::shared_ptr<FileLog>();
+        using FileLogPtr = std::shared_ptr<FileLog>;
     }
 }
