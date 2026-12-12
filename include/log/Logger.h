@@ -1,5 +1,6 @@
 #pragma once
 #include "singleton/NonCopyable.h"
+#include "log/FileLog.h"
 #include <string>
 
 namespace wyan
@@ -19,7 +20,7 @@ namespace wyan
         class Logger : public wyan::base::NonCopyable
         {
         public:
-            Logger() = default;
+            Logger(const FileLogPtr &log);
             ~Logger() = default;
 
             void SetLogLevel(const LogLevel &level);
@@ -28,6 +29,7 @@ namespace wyan
 
         private:
             LogLevel level_{kDebug};
+            FileLogPtr log_;
         };
     }
 }

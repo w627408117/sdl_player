@@ -33,3 +33,5 @@ namespace wyan
         };
     }
 }
+
+#define sFileMgr wyan::base::Singleton<wyan::log::FileMgr>::Instance()
