@@ -1,0 +1,33 @@
+#pragma once
+#include "singleton/NonCopyable.h"
+#include <string>
+
+namespace wyan
+{
+    namespace log
+    {
+        enum LogLevel
+        {
+            kTrace,
+            kDebug,
+            kInfo,
+            kWarn,
+            kError,
+            kMaxNumOfLogLevel,
+        };
+
+        class Logger : public wyan::base::NonCopyable
+        {
+        public:
+            Logger() = default;
+            ~Logger() = default;
+
+            void SetLogLevel(const LogLevel &level);
+            LogLevel GetLogLevel() const;
+            void Write(const std::string &msg);
+
+        private:
+            LogLevel level_{kDebug};
+        };
+    }
+}
