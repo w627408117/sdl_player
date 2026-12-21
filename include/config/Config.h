@@ -61,6 +61,6 @@ namespace wyan
             std::mutex lock_;
         };
 
-        #define sConfigMgr wyan::base::Singleton<wyan::config::ConfigMgr>::Instance();
+        #define sConfigMgr wyan::base::Singleton<wyan::config::ConfigMgr>::Instance()
     }
 }
