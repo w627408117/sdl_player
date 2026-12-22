@@ -1,0 +1,10 @@
+{
+    "name": "wyan server",
+    "cpu_start": 0,
+    "threads": 4,
+    "log": {
+        "level":"DEBUG",
+        "name":"player.log",
+        "path":"../local_log/"
+    }
+}

@@ -41,7 +41,6 @@ int main()
     log->SetRotate(log_info->rotate_type);
     g_logger->SetFileLog(log);
     g_logger->SetLogLevel(log_info->level);
-
     TaskPtr task4 = std::make_shared<Task>([](const TaskPtr &task)
                                            {
         sFileMgr->OnCheck();
