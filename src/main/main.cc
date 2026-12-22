@@ -10,47 +10,68 @@
 #include "log/Logger.h"
 #include "task/Task.h"
 #include "config/Config.h"
+#include "network/net/EventLoop.h"
+#include "network/net/EventLoop.h"
+#include "network/net/EventLoopThreadPool.h"
+#include "network/net/EeventLoopThread.h"
+#include "network/net/PipEvent.h"
 
 using namespace wyan::log;
 using namespace wyan::timer;
 using namespace wyan::task;
 using namespace wyan::config;
+using namespace wyan::event;
 
-std::thread t;
+std::thread th;
+
+EventLoopThread eventloop_thread;
+
+void TestEventLoopThread()
+{
+    eventloop_thread.Run();
+    EventLoop *loop = eventloop_thread.Loop();
+    if (loop)
+    {
+        std::cout << "loop: " << loop << std::endl;
+        PipeEventPtr pipe = std::make_shared<PipeEvent>(loop);
+        loop->AddEvent(pipe);
+        int64_t test = 12345;
+        pipe->Write((const char *)&test, sizeof(test));
+        th = std::thread([&pipe]()
+                         {
+            while (1)
+            {
+                int64_t now = TTime::NowMs();
+                pipe->Write((const char*)&now, sizeof(now));
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+            } });
+
+        while (1)
+        {
+            std::this_thread::sleep_for(std::chrono::microseconds(50));
+        }
+    }
+}
+
+void TestEventLoopThreadPool()
+{
+    EventLoopThreadPool pool(2, 0, 2);
+    pool.Start();
+
+    std::vector<EventLoop *> list = pool.GetLoops();
+    for (auto &e : list)
+    {
+        std::cout << "loop: " << e << std::endl;
+    }
+
+    EventLoop *loop = pool.GetNextLoop();
+    std::cout << "loop:" << loop << std::endl;
+    loop = pool.GetNextLoop();
+    std::cout << "loop: " << loop << std::endl;
+}
 
 int main()
 {
-
-    g_logger = new Logger(nullptr);
-    if (!sConfigMgr->LoadConfig("../config/config.json"))
-    {
-        std::cerr << "load config file failed." << std::endl;
-        return -1;
-    }
-
-    ConfigPtr config = sConfigMgr->GetConfig();
-    LogInfoPtr log_info = config->GetLogInfo();
-    std::cout << "log level: " << log_info->level << " path: " << log_info->path << " name: " << log_info->name << std::endl;
-
-    FileLogPtr log = sFileMgr->GetFileLog(log_info->path + log_info->name);
-    if (!log)
-    {
-        std::cerr << "log can't open.exit." << std::endl;
-        return -1;
-    }
-    log->SetRotate(log_info->rotate_type);
-    g_logger->SetFileLog(log);
-    g_logger->SetLogLevel(log_info->level);
-    TaskPtr task4 = std::make_shared<Task>([](const TaskPtr &task)
-                                           {
-        sFileMgr->OnCheck();
-        task->Restart(); }, 1000);
-    
-    sTaskMgr->Add(task4);
-    while (1)
-    {
-        sTaskMgr->OnWork();
-        std::this_thread::sleep_for(std::chrono::microseconds(50));
-    }
+    TestEventLoopThread();
     return EXIT_SUCCESS;
 }

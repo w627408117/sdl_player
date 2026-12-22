@@ -1,5 +1,5 @@
-#include "Event.h"
-#include "EventLoop.h"
+#include "network/net/Event.h"
+#include "network/net/EventLoop.h"
 #include <unistd.h>
 
 using namespace wyan::event;
@@ -22,11 +22,12 @@ Event::~Event()
 
 bool Event::EnableWriting(bool enable)
 {
-    
+    return loop_->EnableEventWriting(shared_from_this(), enable);
 }
 bool Event::EnableReading(bool enable)
 {
+    return loop_->EnableEventReading(shared_from_this(), enable);
 }
 int Event::Fd() const {
-
+    return fd_;
 }
