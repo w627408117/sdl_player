@@ -1,6 +1,7 @@
-#include "include/config/Config.h"
-#include "include/log/LogStream.h"
+#include "config/Config.h"
+#include "log/LogStream.h"
 #include <fstream>
+#include <iostream>
 
 using namespace wyan::config;
 
@@ -77,18 +78,20 @@ bool Config::ParseLogInfo(const Json::Value &root)
     }
 
     Json::Value pathObj = root["path"];
-    if(!pathObj.isNull()) {
+    if (!pathObj.isNull())
+    {
         log_info_->path = pathObj.asString();
     }
 
     Json::Value nameObj = root["name"];
-    if(!nameObj.isNull()) {
+    if (!nameObj.isNull())
+    {
         log_info_->name = nameObj.asString();
     }
 
     Json::Value rtObj = root["rotate"];
-    if(!rtObj.isNull()) {
-        
+    if (!rtObj.isNull())
+    {
     }
 
     return true;

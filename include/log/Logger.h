@@ -26,6 +26,7 @@ namespace wyan
             void SetLogLevel(const LogLevel &level);
             LogLevel GetLogLevel() const;
             void Write(const std::string &msg);
+            void SetFileLog(const FileLogPtr &log);
 
         private:
             LogLevel level_{kDebug};

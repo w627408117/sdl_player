@@ -47,7 +47,7 @@ int MediaProfiler::profile_media()
         return -1;
     }
 
-    LOGD("Profiler", "media file name: %s", avformat_context_->filename);
+    LOGD("Profiler", "media file name: %s", avformat_context_->url);
 
     // 封装容器中，最长的时长，可能是音频或者视频的
     int64_t media_duration = avformat_context_->duration / AV_TIME_BASE;

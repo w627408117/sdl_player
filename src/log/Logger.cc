@@ -18,6 +18,10 @@ LogLevel Logger::GetLogLevel() const
     return level_;
 }
 
+ void Logger::SetFileLog(const FileLogPtr &log) {
+    log_ = log;
+ }
+
 void Logger::Write(const std::string &msg)
 {
     if(log_) {

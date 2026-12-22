@@ -20,7 +20,9 @@ std::thread t;
 
 int main()
 {
-    if (sConfigMgr->LoadConfig("../config/config.json"))
+
+    g_logger = new Logger(nullptr);
+    if (!sConfigMgr->LoadConfig("../config/config.json"))
     {
         std::cerr << "load config file failed." << std::endl;
         return -1;
@@ -37,7 +39,7 @@ int main()
         return -1;
     }
     log->SetRotate(log_info->rotate_type);
-    g_logger = new Logger(log);
+    g_logger->SetFileLog(log);
     g_logger->SetLogLevel(log_info->level);
 
     TaskPtr task4 = std::make_shared<Task>([](const TaskPtr &task)
