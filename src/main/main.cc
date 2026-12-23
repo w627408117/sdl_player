@@ -23,13 +23,13 @@ using namespace wyan::config;
 using namespace wyan::event;
 
 std::thread th;
-
 EventLoopThread eventloop_thread;
 
 void TestEventLoopThread()
 {
     eventloop_thread.Run();
     EventLoop *loop = eventloop_thread.Loop();
+
     if (loop)
     {
         std::cout << "loop: " << loop << std::endl;
@@ -48,7 +48,7 @@ void TestEventLoopThread()
 
         while (1)
         {
-            std::this_thread::sleep_for(std::chrono::microseconds(50));
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
 }
@@ -58,20 +58,34 @@ void TestEventLoopThreadPool()
     EventLoopThreadPool pool(2, 0, 2);
     pool.Start();
 
-    std::vector<EventLoop *> list = pool.GetLoops();
-    for (auto &e : list)
-    {
-        std::cout << "loop: " << e << std::endl;
-    }
-
     EventLoop *loop = pool.GetNextLoop();
-    std::cout << "loop:" << loop << std::endl;
-    loop = pool.GetNextLoop();
     std::cout << "loop: " << loop << std::endl;
+    loop->RunAfter(1, [](){
+        std::cout << "run after 1s now: " << TTime::Now() << std::endl;
+    });
+    loop->RunAfter(5, [](){
+        std::cout << "run after 5s now: " << TTime::Now() << std::endl;
+    });
+    loop->RunEvery(1, [](){
+        std::cout << "run every 1s now: " << TTime::Now() << std::endl;
+    });
+    loop->RunEvery(5, [](){
+        std::cout << "run every 5s now: " << TTime::Now() << std::endl;
+    });
+
+    while (1)
+    {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+    }    
 }
 
 int main()
 {
     TestEventLoopThread();
+    TestEventLoopThreadPool();
+    while (1)
+    {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
     return EXIT_SUCCESS;
 }
