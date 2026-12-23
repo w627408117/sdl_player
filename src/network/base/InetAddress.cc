@@ -1,5 +1,5 @@
-#include "InetAddress.h"
-#include "NetWork.h"
+#include "network/base/InetAddress.h"
+#include "network/base/NetWork.h"
 #include <cstring>
 
 using namespace wyan::net;
