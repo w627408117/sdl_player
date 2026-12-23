@@ -170,3 +170,127 @@ bool EventLoop::EnableEventReading(const EventPtr &event, bool enable)
     epoll_ctl(epoll_fd_, EPOLL_CTL_MOD, event->fd_, &ev);
     return true;
 }
+
+void EventLoop::AssertInLoopThread()
+{
+    if (!IsInLoopThread())
+    {
+        NETWORK_ERROR << "It is forbidden to run loop on other thread!!!";
+        exit(-1);
+    }
+}
+bool EventLoop::IsInLoopThread() const
+{
+    return this == t_local_eventloop;
+}
+void EventLoop::RunInLoop(const Func &f)
+{
+    if (IsInLoopThread())
+    {
+        f();
+    }
+    else
+    {
+        std::lock_guard<std::mutex> lk(lock_);
+        functions_.push(f);
+        WakeUp();
+    }
+}
+void EventLoop::RunInLoop(Func &&f)
+{
+    if (IsInLoopThread())
+    {
+        f();
+    }
+    else
+    {
+        std::lock_guard<std::mutex> lk(lock_);
+        functions_.push(f);
+        WakeUp();
+    }
+}
+
+void EventLoop::InserEntry(uint32_t delay, EntryPtr entryPtr)
+{
+    if (IsInLoopThread())
+    {
+        wheel_.InsertEntry(delay, entryPtr);
+    }
+    else
+    {
+        RunInLoop([this, delay, entryPtr]()
+                  { wheel_.InsertEntry(delay, entryPtr); });
+    }
+}
+void EventLoop::RunAfter(double delay, const Func &cb)
+{
+    if (IsInLoopThread())
+    {
+        wheel_.RunAfter(delay, cb);
+    }
+    else
+    {
+        RunInLoop([this, delay, cb]()
+                  { wheel_.RunAfter(delay, cb); });
+    }
+}
+void EventLoop::RunAfter(double delay, Func &&cb)
+{
+    if (IsInLoopThread())
+    {
+        wheel_.RunAfter(delay, cb);
+    }
+    else
+    {
+        RunInLoop([this, delay, cb]()
+                  { wheel_.RunAfter(delay, cb); });
+    }
+}
+
+void EventLoop::RunEvery(double interval, const Func &cb)
+{
+    if (IsInLoopThread())
+    {
+        wheel_.RunEvery(interval, cb);
+    }
+    else
+    {
+        RunInLoop([this, interval, cb]()
+                  { wheel_.RunEvery(interval, cb); });
+    }
+}
+
+void EventLoop::RunEvery(double interval, Func &&cb)
+{
+    if (IsInLoopThread())
+    {
+        wheel_.RunEvery(interval, cb);
+    }
+    else
+    {
+        RunInLoop([this, interval, cb]() {
+            wheel_.RunEvery(interval, cb);
+        });
+    }
+}
+
+void EventLoop::RunFuctions()
+{
+    std::lock_guard<std::mutex> lk(lock_);
+    while (!functions_.empty())
+    {
+        const Func &f = functions_.front();
+        f();
+        functions_.pop();
+    }
+}
+void EventLoop::WakeUp()
+{
+    if (!pipe_event_)
+    {
+        pipe_event_ = std::make_shared<PipeEvent>(this);
+        AddEvent(pipe_event_);
+    }
+    int64_t tmp = 1;
+    pipe_event_->Write((const char *)&tmp, sizeof(tmp));
+}
