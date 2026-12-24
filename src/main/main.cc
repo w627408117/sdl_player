@@ -17,6 +17,7 @@
 #include "network/net/PipEvent.h"
 #include "network/base/InetAddress.h"
 #include "network/base/SocketOpt.h"
+#include "network/net/Acceptor.h"
 
 using namespace wyan::log;
 using namespace wyan::timer;
@@ -25,49 +26,26 @@ using namespace wyan::config;
 using namespace wyan::event;
 using namespace wyan::net;
 
-void TestClient()
-{
-    int sock = SocketOpt::CreateNonblockingTcpSocket(AF_INET);
-    if (sock < 0)
-    {
-        std::cerr << "socket failed.sock: " << sock << " errno: " << errno << " errno msg : " << strerror(errno) << std::endl;
-        return;
-    }
-
-    InetAddress client("127.0.0.1:34444");
-    SocketOpt opt(sock);
-    opt.SetNonBlocking(false);
-    auto ret = opt.Connect(client);
-
-    std::cout << "Connect ret:" << ret << " errno:" << errno << " errno msg: " << strerror(errno)
-              << " local:" << opt.GetLocalAddr()->ToIpPort() << std::endl
-              << " peer:" << opt.GetPeerAddr()->ToIpPort() << std::endl
-              << std::endl;
-}
-
-void TestServer()
-{
-    int sock = SocketOpt::CreateNonblockingTcpSocket(AF_INET);
-    if (sock < 0)
-    {
-        std::cerr << "socket failed.sock:" << sock << " errno:" << errno << " errno msg: " << strerror(errno) << std::endl;
-        return;
-    }
-    InetAddress server("0.0.0.0:34444");
-    SocketOpt opt(sock);
-    opt.SetNonBlocking(false);
-    opt.BindAddress(server);
-    opt.Listen();
-    InetAddress addr;
-    auto ns = opt.Accept(&addr);
-
-    std::cout << "Accept ret:" << ns << " errno:" << errno << " errno msg: " << strerror(errno) << std::endl
-              << " addr:" << addr.ToIpPort() << std::endl
-              << std::endl;
-}
+EventLoopThread eventloop_thread;
+std::thread th;
 
 int main()
 {
-    TestClient();
+    eventloop_thread.Run();
+    EventLoop *loop = eventloop_thread.Loop();
+
+    if (loop)
+    {
+        InetAddress server("127.0.0.1:34444");
+        std::shared_ptr<Acceptor> acceptor = std::make_shared<Acceptor>(loop, server);
+        acceptor->SetAccpetCallback([](int fd, const InetAddress &addr){
+            std::cout << "host: " << addr.ToIpPort() << std::endl;
+        });
+        acceptor->Start();
+        while (1)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }       
+    }
     return EXIT_SUCCESS;
 }
