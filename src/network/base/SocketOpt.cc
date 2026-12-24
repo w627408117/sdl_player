@@ -35,6 +35,11 @@ int SocketOpt::BindAddress(const InetAddress &localaddr)
         localaddr.GetSockAddr((struct sockaddr *)&addr);
         socklen_t size = sizeof(struct sockaddr_in6);
         return ::bind(sock_, (struct sockaddr *)&addr, size);
+    } else {
+        struct sockaddr_in addr;
+        localaddr.GetSockAddr((struct sockaddr *)&addr);
+        socklen_t size = sizeof(struct sockaddr_in);
+        return ::bind(sock_, (struct sockaddr *)&addr, size);
     }
 }
 int SocketOpt::Listen()
@@ -70,9 +75,18 @@ int SocketOpt::Accept(InetAddress *peeraddr)
 }
 int SocketOpt::Connect(const InetAddress &addr)
 {
-    struct sockaddr_in6 addr_in;
-    addr.GetSockAddr((struct sockaddr *)&addr_in);
-    return ::connect(sock_, (struct sockaddr *)&addr_in, sizeof(struct sockaddr_in6));
+    if (addr.IsIpV6())
+    {
+        struct sockaddr_in6 addr_in;
+        addr.GetSockAddr((struct sockaddr *)&addr_in);
+        return ::connect(sock_, (struct sockaddr *)&addr_in, sizeof(struct sockaddr_in6));
+    }
+    else
+    {
+        sockaddr_in addr_in;
+        addr.GetSockAddr((sockaddr *) &addr_in);
+        return ::connect(sock_, (struct sockaddr *)&addr_in, sizeof(struct sockaddr_in));
+    }
 }
 
 InetAddressPtr SocketOpt::GetLocalAddr()
@@ -147,14 +161,14 @@ void SocketOpt::SetKeepAlive(bool on)
 }
 void SocketOpt::SetNonBlocking(bool on)
 {
-    int flag = ::fcntl(sock_,F_GETFL,0);
-    if(on)
+    int flag = ::fcntl(sock_, F_GETFL, 0);
+    if (on)
     {
         flag |= O_NONBLOCK;
     }
-    else 
+    else
     {
         flag &= ~O_NONBLOCK;
     }
-    ::fcntl(sock_,F_SETFL,flag);
+    ::fcntl(sock_, F_SETFL, flag);
 }
