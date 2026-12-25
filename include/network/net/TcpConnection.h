@@ -40,7 +40,7 @@ namespace wyan
             void SetCloseCallback(const CloseConnectionCallback &cb);
             void SetCloseCallback(CloseConnectionCallback &&cb);
             void SetRecvMsgCallback(const MessageCallback &cb);
-            void SetReceMsgCallback(MessageCallback &&cb);
+            void SetRecvMsgCallback(MessageCallback &&cb);
             void SetWriteCompleteCallback(const WriteCompleteCallback &cb);
             void SetWriteCompleteCallback(WriteCompleteCallback &&cb);
             void SetTimeoutCallback(int timeout, const TimeoutCallback &cb);

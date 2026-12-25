@@ -27,7 +27,7 @@ void TcpConnection::SetRecvMsgCallback(const MessageCallback &cb)
 {
     message_cb_ = cb;
 }
-void TcpConnection::SetReceMsgCallback(MessageCallback &&cb)
+void TcpConnection::SetRecvMsgCallback(MessageCallback &&cb)
 {
     message_cb_ = std::move(cb);
 }

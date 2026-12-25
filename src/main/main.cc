@@ -19,6 +19,7 @@
 #include "network/base/SocketOpt.h"
 #include "network/net/Acceptor.h"
 #include "network/net/TcpConnection.h"
+#include "network/TcpServer.h"
 
 using namespace wyan::log;
 using namespace wyan::timer;
@@ -38,33 +39,27 @@ int main()
 
     if (loop)
     {
-        std::vector<TcpConnectionPtr> list;
-        InetAddress server("127.0.0.1:34444");
-        std::shared_ptr<Acceptor> acceptor = std::make_shared<Acceptor>(loop, server);
-        acceptor->SetAccpetCallback([&loop, &server, &list](int fd, const InetAddress &addr)
-                                    {
-            std::cout << "host: " << addr.ToIpPort() << std::endl;
-            TcpConnectionPtr connection = std::make_shared<TcpConnection>(loop, fd, server, addr);
-            connection->SetReceMsgCallback([](const TcpConnectionPtr &con, MsgBuffer &buf){
-                std::cout << "recv msg: " << buf.Peek() << std::endl;
-                buf.RetrieveAll();
-                con->Send(http_response, strlen(http_response));
-            });
+        InetAddress listen("127.0.0.1:34444");
+        TcpServer server(loop, listen);
+        server.SetMessageCallback([](const TcpConnectionPtr &con, MsgBuffer &buf){
+            std::cout << "host: " << con->PeerAddr().ToIpPort() << " msg: " << buf.Peek() << std::endl;
+            buf.RetrieveAll();
+            con->Send(http_response, strlen(http_response));
+        });
 
-            connection->SetWriteCompleteCallback([&loop](const TcpConnectionPtr &con){
+        server.SetNewConnectionCallback([&loop](const TcpConnectionPtr &con) {
+            con->SetWriteCompleteCallback([&loop](const TcpConnectionPtr &con) {
                 std::cout << "write complete host: " << con->PeerAddr().ToIpPort() << std::endl;
-                loop->DelEvent(con);
                 con->ForceClose();
             });
+        });
 
-            list.push_back(connection);
-            loop->AddEvent(connection); });
-
-        acceptor->Start();
+        server.Start();
         while (1)
         {
             std::this_thread::sleep_for(std::chrono::seconds(1));
         }
+        
     }
     return EXIT_SUCCESS;
 }
