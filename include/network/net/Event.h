@@ -28,6 +28,7 @@ namespace wyan
             bool EnableWriting(bool enable);
             bool EnableReading(bool enable);
             int Fd() const;
+            void Close();
         protected:
             EventLoop *loop_{nullptr};
             int fd_{-1};

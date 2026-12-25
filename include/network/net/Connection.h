@@ -60,12 +60,15 @@ namespace wyan
             void Active();
             void Deactive();
             virtual void ForceClose() = 0;
+
         private:
             std::unordered_map<int, ContextPtr> contexts_;
             ActiveCallback active_cb_;
+            std::atomic<bool> active_{false};
+
+        protected:
             InetAddress local_addr_;
             InetAddress peer_addr_;
-            std::atomic<bool> active_{false};
         };
     }
 }

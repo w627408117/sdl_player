@@ -4,15 +4,22 @@
 
 using namespace wyan::event;
 
-Event::Event(EventLoop *loop): loop_(loop)
+Event::Event(EventLoop *loop) : loop_(loop)
 {
-
 }
-Event::Event(EventLoop *loop, int fd): loop_(loop), fd_(fd)
+Event::Event(EventLoop *loop, int fd) : loop_(loop), fd_(fd)
 {
-
 }
 Event::~Event()
+{
+    if (fd_ > 0)
+    {
+        ::close(fd_);
+        fd_ = -1;
+    }
+}
+
+void Event::Close()
 {
     if(fd_ > 0) {
         ::close(fd_);
@@ -28,6 +35,7 @@ bool Event::EnableReading(bool enable)
 {
     return loop_->EnableEventReading(shared_from_this(), enable);
 }
-int Event::Fd() const {
+int Event::Fd() const
+{
     return fd_;
 }
