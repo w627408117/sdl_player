@@ -20,6 +20,12 @@ namespace wyan
             kFlvContext,
         };
 
+        struct BufferNode {
+            BufferNode(void *buf, size_t s): addr(buf), size(s) {}
+            void *addr{nullptr};
+            size_t size{0};
+        };
+
         using namespace wyan::event;
 
         using ContextPtr = std::shared_ptr<void>;
