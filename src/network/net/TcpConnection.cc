@@ -54,6 +54,7 @@ void TcpConnection::SetTimeoutCallback(int timeout, TimeoutCallback &&cb)
 
 void TcpConnection::OnClose()
 {
+    std::cout << "TcpConnection OnClose() " << std::endl;
     loop_->AssertInLoopThread();
     if (!closed_)
     {
@@ -208,7 +209,8 @@ void TcpConnection::SendInLoop(const char *buf, size_t size)
 {
     if (closed_)
     {
-        NETWORK_TRACE << "host: " << peer_addr_.ToIpPort() << " had closed.";
+        // NETWORK_TRACE << "host: " << peer_addr_.ToIpPort() << " had closed.";
+        std::cout << "11111111 closed_: " << closed_ << std::endl;
         return;
     }
 

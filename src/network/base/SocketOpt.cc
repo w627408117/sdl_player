@@ -1,5 +1,6 @@
 #include "network/base/SocketOpt.h"
 #include "network/base/NetWork.h"
+#include <iostream>
 
 using namespace wyan::net;
 
@@ -9,7 +10,7 @@ SocketOpt::SocketOpt(int sock, bool v6) : sock_(sock), is_v6_(v6)
 
 int SocketOpt::CreateNonblockingTcpSocket(int family)
 {
-    int sock = ::socket(family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, IPPROTO_TCP);
+    int sock = ::socket(family, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP);
     if (sock < 0)
     {
         NETWORK_ERROR << "socket failed";
@@ -19,7 +20,7 @@ int SocketOpt::CreateNonblockingTcpSocket(int family)
 
 int SocketOpt::CreateNonblockingUdpSocket(int family)
 {
-    int sock = ::socket(family, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, IPPROTO_UDP);
+    int sock = ::socket(family, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_UDP);
     if (sock < 0)
     {
         NETWORK_ERROR << "socket failed.";
@@ -75,14 +76,17 @@ int SocketOpt::Accept(InetAddress *peeraddr)
 }
 int SocketOpt::Connect(const InetAddress &addr)
 {
+    std::cout << "SocketOpt::Connect" << std::endl;
     if (addr.IsIpV6())
     {
+        std::cout << "IsIpV6" << std::endl;
         struct sockaddr_in6 addr_in;
         addr.GetSockAddr((struct sockaddr *)&addr_in);
         return ::connect(sock_, (struct sockaddr *)&addr_in, sizeof(struct sockaddr_in6));
     }
     else
     {
+        std::cout << "IsIpV4" << std::endl;
         sockaddr_in addr_in;
         addr.GetSockAddr((sockaddr *) &addr_in);
         return ::connect(sock_, (struct sockaddr *)&addr_in, sizeof(struct sockaddr_in));

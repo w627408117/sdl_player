@@ -21,6 +21,7 @@
 #include "network/net/TcpConnection.h"
 #include "network/TcpServer.h"
 #include "network/DnsService.h"
+#include "network/TcpClient.h"
 
 using namespace wyan::log;
 using namespace wyan::timer;
@@ -29,16 +30,84 @@ using namespace wyan::config;
 using namespace wyan::event;
 using namespace wyan::net;
 
+EventLoopThread eventloop_thread;
+std::thread th;
+
+const char *http_request = "GET / HTTP/1.0\r\nHost: 192.168.1.200\r\nAccept: */*\r\nContent-Type: text/plain\r\nContent-Length: 0\r\n\r\n";
+const char *http_response = "HTTP/1.0 200 OK\r\nServer: tmms\r\nContent-Type: text/html\r\nContent-Length: 0\r\n\r\n";
+
+
+void TestTcpClient()
+{
+    std::cout << "TestTcpClient start" << std::endl;
+    eventloop_thread.Run();
+    EventLoop *loop = eventloop_thread.Loop();
+    if (loop)
+    {
+        InetAddress server("127.0.0.1:34444");
+        std::shared_ptr<TcpClient> client = std::make_shared<TcpClient>(loop, server);
+        client->SetRecvMsgCallback([](const TcpConnectionPtr &con, MsgBuffer &buf)
+                                   {
+            std::cout << "host:" << con->PeerAddr().ToIpPort() << " msg:" << buf.Peek() << std::endl;
+            buf.RetrieveAll(); });
+        client->SetCloseCallback([](const TcpConnectionPtr &con)
+                                 {
+            if(con)
+            {
+                std::cout << "11111host:" << con->PeerAddr().ToIpPort() << " closed." << std::endl;
+            } });
+        client->SetWriteCompleteCallback([](const TcpConnectionPtr &con)
+                                         {
+            if(con)
+            {
+                std::cout << "host:" << con->PeerAddr().ToIpPort() << " write complete. " << std::endl;
+            } });
+        client->SetConnectedCallback([](const TcpConnectionPtr &con, bool connected)
+                                     {
+            if(connected)
+            {
+                con->Send(http_request,strlen(http_request));
+            } });
+        client->Connect();
+        while (1)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }
+}
+
+void TestTcpServer()
+{
+    std::cout << "TestTcpServer start" << std::endl;
+    eventloop_thread.Run();
+    EventLoop *loop = eventloop_thread.Loop();
+
+    if (loop)
+    {
+        InetAddress listen("127.0.0.1:34444");
+        TcpServer server(loop, listen);
+        server.SetMessageCallback([](const TcpConnectionPtr &con, MsgBuffer &buf)
+                                  {
+            std::cout << "host: " << con->PeerAddr().ToIpPort() << " msg: " << buf.Peek() << std::endl;
+            buf.RetrieveAll();
+            con->Send(http_response, strlen(http_response)); });
+
+        server.SetNewConnectionCallback([&loop](const TcpConnectionPtr &con)
+                                        { con->SetWriteCompleteCallback([&loop](const TcpConnectionPtr &con)
+                                                                        {
+                std::cout << "write complete host: " << con->PeerAddr().ToIpPort() << std::endl;
+                con->ForceClose(); }); });
+
+        server.Start();
+        while (1)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }
+}
 
 int main()
 {
-    std::vector<InetAddressPtr> list;
-    sDnsService->AddHost("www.baidu.com");
-    sDnsService->Start();
-    std::this_thread::sleep_for(std::chrono::seconds(2));
-    list = sDnsService->GetHostAddress("www.baidu.com");
-    for(auto &i : list) {
-        std::cout << "ip: " << i->IP() << std::endl;
-    }
+    TestTcpServer();
     return EXIT_SUCCESS;
 }

@@ -4,6 +4,7 @@
 #include "network/base/SocketOpt.h"
 #include "network/net/Event.h"
 #include "network/net/EventLoop.h"
+#include <cstring>
 #include <functional>
 
 namespace wyan

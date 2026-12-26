@@ -1,6 +1,7 @@
 #include "network/TcpClient.h"
 #include "network/base/NetWork.h"
 #include "network/base/SocketOpt.h"
+#include <iostream>
 
 using namespace wyan::net;
 
@@ -89,10 +90,13 @@ void TcpClient::Send(const char *buf, size_t size)
 
 void TcpClient::ConnectInLoop()
 {
+    std::cout << " ConnectInLoop start " << std::endl;
+
     loop_->AssertInLoopThread();
     fd_ = SocketOpt::CreateNonblockingTcpSocket(AF_INET);
     if(fd_ < 0) 
     {
+        std::cout << " fd_ < 0 " << std::endl;
         OnClose();
         return;
     }
@@ -102,6 +106,7 @@ void TcpClient::ConnectInLoop()
     EnableCheckIdleTimeout(3);
     SocketOpt opt(fd_);
     auto ret = opt.Connect(server_addr_);
+    std::cout << "ret : " << ret << " : errno " << errno << " errno msg " << strerror(errno) << std::endl;
     if(ret == 0)
     {
         UpdateConnectionStatus();

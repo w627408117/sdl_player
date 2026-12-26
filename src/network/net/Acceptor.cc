@@ -1,5 +1,6 @@
 #include "network/net/Acceptor.h"
 #include "network/base/NetWork.h"
+#include <iostream>
 
 using namespace wyan::net;
 
@@ -27,6 +28,7 @@ void Acceptor::SetAccpetCallback(AcceptCallback &&cb)
 }
 void Acceptor::Start()
 {
+    std::cout << "Acceptor::Start" << std::endl;
     loop_->RunInLoop([this]()
                      { Open(); });
 }
@@ -36,6 +38,9 @@ void Acceptor::Stop()
 }
 void Acceptor::OnRead()
 {
+
+    std::cout << "Accpetor.OnRead()" << std::endl;
+
     if (!socket_opt_)
     {
         return;
@@ -54,9 +59,10 @@ void Acceptor::OnRead()
         }
         else
         {
-            if(errno != EINTR && errno != EAGAIN) {
+            if (errno != EINTR && errno != EAGAIN)
+            {
                 NETWORK_ERROR << "acceptor error.errno: " << errno;
-                OnClose(); 
+                OnClose();
             }
             break;
         }
@@ -75,6 +81,7 @@ void Acceptor::OnClose()
 
 void Acceptor::Open()
 {
+    std::cout << "Acceptor Open" << std::endl;
     if (fd_ > 0)
     {
         ::close(fd_);
@@ -106,6 +113,18 @@ void Acceptor::Open()
     socket_opt_ = new SocketOpt(fd_);
     socket_opt_->SetReuseAddr(true);
     socket_opt_->SetReusePort(true);
-    socket_opt_->BindAddress(addr_);
-    socket_opt_->Listen();
+    int ret = socket_opt_->BindAddress(addr_);
+    if (ret < 0)
+    {
+        NETWORK_ERROR << "bind failed, errno: "
+                      << errno << ", error: " << strerror(errno);
+        return;
+    }
+    ret = socket_opt_->Listen();
+    if (ret < 0)
+    {
+        NETWORK_ERROR << "listen failed, errno: "
+                      << errno << ", error: " << strerror(errno);
+        return;
+    }
 }

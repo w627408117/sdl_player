@@ -1,5 +1,6 @@
 #include "network/TcpServer.h"
 #include "network/base/NetWork.h"
+#include <iostream>
 using namespace wyan::net;
 
 TcpServer::TcpServer(EventLoop *loop, const InetAddress &addr) : loop_(loop), addr_(addr)
@@ -53,7 +54,8 @@ void TcpServer::SetMessageCallback(MessageCallback &&cb)
 
 void TcpServer::OnAccet(int fd, const InetAddress &addr)
 {
-    NETWORK_TRACE << "new connection fd: " << fd << " host: " << addr.ToIpPort();
+    std::cout << "new connection fd: " << fd << " host: " << addr.ToIpPort();
+    // NETWORK_TRACE << "new connection fd: " << fd << " host: " << addr.ToIpPort();
     TcpConnectionPtr con = std::make_shared<TcpConnection>(loop_, fd, addr_, addr);
     con->SetCloseCallback(std::bind(&TcpServer::OnConnectionClose, this, std::placeholders::_1));
     if (write_complete_cb_)
@@ -88,6 +90,7 @@ void TcpServer::OnConnectionClose(const TcpConnectionPtr &con)
 
 void TcpServer::Start()
 {
+    std::cout << "TcpServer::Start" << std::endl;
     acceptor_->SetAccpetCallback(std::bind(&TcpServer::OnAccet, this, std::placeholders::_1, std::placeholders::_2));
     acceptor_->Start();
 }

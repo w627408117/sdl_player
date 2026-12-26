@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <iostream>
 
 using namespace wyan::event;
 
@@ -30,8 +31,11 @@ void EventLoop::Loop()
 
     while (looping_)
     {
+        std::cout << "EventLoop::Loop()" << std::endl;
         memset(&epoll_events_[0], 0x00, sizeof(struct epoll_event) * epoll_events_.size());
+        std::cout << "epoll_wait" << std::endl;
         auto ret = ::epoll_wait(epoll_fd_, (struct epoll_event *)&epoll_events_[0], static_cast<int>(epoll_events_.size()), -1);
+        std::cout << "epoll_wait ret" << ret << std::endl;
         if (ret > 0)
         {
             for (int i = 0; i < ret; i++)
@@ -57,10 +61,12 @@ void EventLoop::Loop()
                 }
                 else if ((ev.events & EPOLLHUP) && !(ev.events & EPOLLIN))
                 {
+                    std::cout << "event->OnClose()" << std::endl;
                     event->OnClose();
                 }
                 else if (ev.events & (EPOLLIN | EPOLLPRI))
                 {
+                    std::cout << "event->OnRead()" << std::endl;
                     event->OnRead();
                 }
                 else if (ev.events & EPOLLOUT)
@@ -123,10 +129,11 @@ void EventLoop::DelEvent(const EventPtr &event)
 
 bool EventLoop::EnableEventWriting(const EventPtr &event, bool enable)
 {
+    std::cout << "EnableEventWriting" << std::endl;
     auto iter = events_.find(event->Fd());
     if (iter == events_.end())
     {
-        NETWORK_ERROR << "cant find event fd: " << event->Fd();
+        std::cout << "cant find event fd: " << event->Fd() << std::endl;
         return false;
     }
 
@@ -143,6 +150,8 @@ bool EventLoop::EnableEventWriting(const EventPtr &event, bool enable)
     memset(&ev, 0x00, sizeof(struct epoll_event));
     ev.events = event->event_;
     ev.data.fd = event->fd_;
+    epoll_ctl(epoll_fd_, EPOLL_CTL_MOD, event->fd_, &ev);
+    return true;
 }
 
 bool EventLoop::EnableEventReading(const EventPtr &event, bool enable)
@@ -198,6 +207,7 @@ void EventLoop::RunInLoop(const Func &f)
 }
 void EventLoop::RunInLoop(Func &&f)
 {
+    std::cout << "RunInLoop" << std::endl;
     if (IsInLoopThread())
     {
         f();
@@ -268,9 +278,8 @@ void EventLoop::RunEvery(double interval, Func &&cb)
     }
     else
     {
-        RunInLoop([this, interval, cb]() {
-            wheel_.RunEvery(interval, cb);
-        });
+        RunInLoop([this, interval, cb]()
+                  { wheel_.RunEvery(interval, cb); });
     }
 }
 
@@ -286,6 +295,7 @@ void EventLoop::RunFuctions()
 }
 void EventLoop::WakeUp()
 {
+    std::cout << "EventLoop wakeup()" << std::endl;
     if (!pipe_event_)
     {
         pipe_event_ = std::make_shared<PipeEvent>(this);
