@@ -108,6 +108,6 @@ void TestTcpServer()
 
 int main()
 {
-    TestTcpServer();
+    TestTcpClient();
     return EXIT_SUCCESS;
 }

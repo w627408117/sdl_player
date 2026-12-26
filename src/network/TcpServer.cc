@@ -78,7 +78,7 @@ void TcpServer::OnAccet(int fd, const InetAddress &addr)
 
 void TcpServer::OnConnectionClose(const TcpConnectionPtr &con)
 {
-    NETWORK_TRACE << "host: " << con->PeerAddr().ToIpPort() << " closed.";
+    std::cout << "host: " << con->PeerAddr().ToIpPort() << " closed.";
     loop_->AssertInLoopThread();
     connectons_.erase(con);
     loop_->DelEvent(con);
