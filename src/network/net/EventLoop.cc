@@ -5,8 +5,10 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <iostream>
+#include "timer/TTime.h"
 
 using namespace wyan::event;
+using namespace wyan::timer;
 
 static thread_local EventLoop *t_local_eventloop = nullptr;
 
@@ -36,7 +38,7 @@ void EventLoop::Loop()
         std::cout << "epoll_wait" << std::endl;
         auto ret = ::epoll_wait(epoll_fd_, (struct epoll_event *)&epoll_events_[0], static_cast<int>(epoll_events_.size()), -1);
         std::cout << "epoll_wait ret" << ret << std::endl;
-        if (ret > 0)
+        if (ret >= 0)
         {
             for (int i = 0; i < ret; i++)
             {
@@ -79,9 +81,9 @@ void EventLoop::Loop()
             {
                 epoll_events_.resize(epoll_events_.size() * 2);
             }
-        }
-        else if (ret == 0)
-        {
+            RunFuctions();
+            int64_t now = TTime::NowMs();
+            wheel_.OnTimer(now);
         }
         else if (ret < 0)
         {
@@ -285,6 +287,7 @@ void EventLoop::RunEvery(double interval, Func &&cb)
 
 void EventLoop::RunFuctions()
 {
+    std::cout << "RunFunctions" << std::endl;
     std::lock_guard<std::mutex> lk(lock_);
     while (!functions_.empty())
     {

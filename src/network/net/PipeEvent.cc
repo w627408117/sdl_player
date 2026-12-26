@@ -33,6 +33,7 @@ PipeEvent::~PipeEvent()
 
 void PipeEvent::OnRead()
 {
+    std::cout << "PipeEvent.OnRead" << std::endl;
     int64_t tmp = 0;
     auto ret = ::read(fd_, &tmp, sizeof(tmp));
     if (ret < 0)
@@ -58,5 +59,6 @@ void PipeEvent::OnError(const std::string &msg)
 }
 void PipeEvent::Write(const char *data, size_t len)
 {
+    std::cout << "pipevent write" << std::endl;
     ::write(write_fd_, data, len);
 }
