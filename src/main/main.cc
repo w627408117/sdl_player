@@ -22,6 +22,8 @@
 #include "network/TcpServer.h"
 #include "network/DnsService.h"
 #include "network/TcpClient.h"
+#include "network/UdpClient.h"
+#include "network/UdpServer.h"
 
 using namespace wyan::log;
 using namespace wyan::timer;
@@ -115,15 +117,91 @@ void initLog()
 
 void TestUdpClient()
 {
+    std::cout << "TestUdpClient start" << std::endl;
+    eventloop_thread.Run();
+    EventLoop *loop = eventloop_thread.Loop();
+
+    if (loop)
+    {
+        InetAddress server("127.0.0.1:34444");
+        std::shared_ptr<UdpClient> client = std::make_shared<UdpClient>(loop, server);
+        client->SetRecvMsgCallback([](const InetAddress &addr, MsgBuffer &buf)
+                                   {
+            std::cout << "host: " << addr.ToIpPort() << " msg: " << buf.Peek() << std::endl;
+            buf.RetrieveAll(); });
+
+        client->SetCloseCallback([](const UdpSocketPtr &con)
+                                 {
+            if(con) {
+                std::cout << "host: " << con->PeerAddr().ToIpPort() << " closed. " << std::endl;
+            } });
+
+        client->SetWriteCompleteCallback([](const UdpSocketPtr &con)
+                                         {
+            if(con) 
+            {
+                std::cout << "host: " << con->PeerAddr().ToIpPort() << " write complete. " << std::endl;
+            } });
+
+        client->SetConnectedCallback([&client](const UdpSocketPtr &con, bool connected)
+                                     {
+            if(connected)
+            {
+                client->Send("11111", strlen("11111"));
+            } });
+        client->Connect();
+        while (1)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }
 }
 
 void TestUdpServer()
 {
+
+    std::cout << "TestUdpServer start" << std::endl;
+
+    eventloop_thread.Run();
+    EventLoop *loop = eventloop_thread.Loop();
+
+    if (loop)
+    {
+        InetAddress listen("127.0.0.1:34444");
+        std::shared_ptr<UdpServer> server = std::make_shared<UdpServer>(loop, listen);
+        server->SetRecvMsgCallback([&server](const InetAddress &addr, MsgBuffer &buf)
+                                   {
+            std::cout << "host: " << addr.ToIpPort() << " msg: " << buf.Peek() << std::endl;
+            struct sockaddr_in6 sock_addr;
+            addr.GetSockAddr((struct sockaddr*)&sock_addr);
+            server->Send(buf.Peek(), buf.ReadableBytes(), (struct sockaddr *)&sock_addr, sizeof(sock_addr));
+            buf.RetrieveAll(); });
+
+        server->SetCloseCallback([](const UdpSocketPtr &con)
+                                 {
+            if(con)
+            {
+                std::cout << "host:" << con->PeerAddr().ToIpPort() << " closed." << std::endl;
+            } });
+
+        server->SetWriteCompleteCallback([](const UdpSocketPtr &con)
+                                         {
+            if(con)
+            {
+                std::cout << "host:" << con->PeerAddr().ToIpPort() << " write complete. " << std::endl;
+            } });
+
+        server->Start();
+        while (1)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }
 }
 
 int main()
 {
     initLog();
-    LOG_DEBUG << "你好啊";
+    TestUdpClient();
     return EXIT_SUCCESS;
 }
