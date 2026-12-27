@@ -36,7 +36,6 @@ std::thread th;
 const char *http_request = "GET / HTTP/1.0\r\nHost: 192.168.1.200\r\nAccept: */*\r\nContent-Type: text/plain\r\nContent-Length: 0\r\n\r\n";
 const char *http_response = "HTTP/1.0 200 OK\r\nServer: tmms\r\nContent-Type: text/html\r\nContent-Length: 0\r\n\r\n";
 
-
 void TestTcpClient()
 {
     std::cout << "TestTcpClient start" << std::endl;
@@ -106,8 +105,25 @@ void TestTcpServer()
     }
 }
 
+void initLog()
+{
+    FileLogPtr log = sFileMgr->GetFileLog("../local_log/test.log");
+    log->SetRotate(kRotateMinute);
+    g_logger = new Logger(log);
+    g_logger->SetLogLevel(kTrace);
+}
+
+void TestUdpClient()
+{
+}
+
+void TestUdpServer()
+{
+}
+
 int main()
 {
-    TestTcpClient();
+    initLog();
+    LOG_DEBUG << "你好啊";
     return EXIT_SUCCESS;
 }
