@@ -28,6 +28,7 @@ namespace wyan
 
         using namespace wyan::event;
 
+        using BufferNodePtr = std::shared_ptr<BufferNode>;
         using ContextPtr = std::shared_ptr<void>;
         class Connection;
         using ConnectionPtr = std::shared_ptr<Connection>;
