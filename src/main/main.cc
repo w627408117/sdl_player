@@ -24,6 +24,7 @@
 #include "network/TcpClient.h"
 #include "network/UdpClient.h"
 #include "network/UdpServer.h"
+#include "mmedia/rtmp/RtmpHandShake.h"
 
 using namespace wyan::log;
 using namespace wyan::timer;
@@ -31,10 +32,11 @@ using namespace wyan::task;
 using namespace wyan::config;
 using namespace wyan::event;
 using namespace wyan::net;
+using namespace wyan::rtmp;
 
 EventLoopThread eventloop_thread;
 std::thread th;
-
+using RtmpHandShakePtr = std::shared_ptr<RtmpHandShake>;
 const char *http_request = "GET / HTTP/1.0\r\nHost: 192.168.1.200\r\nAccept: */*\r\nContent-Type: text/plain\r\nContent-Length: 0\r\n\r\n";
 const char *http_response = "HTTP/1.0 200 OK\r\nServer: tmms\r\nContent-Type: text/html\r\nContent-Length: 0\r\n\r\n";
 
@@ -199,9 +201,38 @@ void TestUdpServer()
     }
 }
 
+void rtmpHandShakeClient()
+{
+    eventloop_thread.Run();
+    EventLoop *loop = eventloop_thread.Loop();
+
+    if(loop)
+    {
+        InetAddress server("127.0.0.1:34444");
+        std::shared_ptr<TcpClient> client = std::make_shared<TcpClient>(loop, server);
+        client->SetRecvMsgCallback([](const TcpConnectionPtr &con, MsgBuffer &buf){
+            RtmpHandShakePtr shake = con->GetContext<RtmpHandShake>(kNormalContext);
+            shake->HandShake(buf);
+        });
+
+        client->SetCloseCallback([](const TcpConnectionPtr &con){
+            if(con)
+            {
+                std::cout << "host: " << con->PeerAddr().ToIpPort() << " closed." << std::endl;
+            }
+        });
+
+        
+    }
+}
+
+void rtmpHandShakeServer()
+{
+
+}
+
 int main()
 {
     initLog();
-    TestUdpClient();
     return EXIT_SUCCESS;
 }
