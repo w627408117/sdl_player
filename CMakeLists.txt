@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED)
 
 file(GLOB_RECURSE SRC_FILES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cc
@@ -29,6 +30,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     SDL2
     Threads::Threads
     jsoncpp_lib
+    OpenSSL::Crypto
 )
 
 message(STATUS "========== Source Files ==========")

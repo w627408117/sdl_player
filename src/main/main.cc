@@ -222,17 +222,70 @@ void rtmpHandShakeClient()
             }
         });
 
-        
+        client->SetWriteCompleteCallback([](const TcpConnectionPtr &con){
+            if(con)
+            {
+                std::cout << "host: " << con->PeerAddr().ToIpPort() << " write complete " << std::endl;
+                RtmpHandShakePtr shake = con->GetContext<RtmpHandShake>(kNormalContext);
+                shake->WriteComplete();
+            }
+        });
+
+        client->SetConnectedCallback([](const TcpConnectionPtr &con, bool connected){
+            if(connected)
+            {
+                RtmpHandShakePtr shake = std::make_shared<RtmpHandShake>(con, true);
+                con->SetContext(kNormalContext, shake);
+                shake->Start();
+            }
+        });
+
+        client->Connect();
+
+        while (1)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
     }
 }
 
 void rtmpHandShakeServer()
 {
+    eventloop_thread.Run();
+    EventLoop *loop = eventloop_thread.Loop();
 
+    if(loop)
+    {
+        InetAddress listen("127.0.0.1:34444");
+        TcpServer server(loop, listen);
+        server.SetMessageCallback([](const TcpConnectionPtr &con, MsgBuffer &buf){
+            RtmpHandShakePtr shake = con->GetContext<RtmpHandShake>(kNormalContext);
+            shake->HandShake(buf);
+        });
+
+        server.SetNewConnectionCallback([&loop](const TcpConnectionPtr &con){
+            RtmpHandShakePtr shake = std::make_shared<RtmpHandShake>(con, false);
+            con->SetContext(kNormalContext, shake);
+            shake->Start();
+            con->SetWriteCompleteCallback([&loop](const TcpConnectionPtr &con){
+                std::cout << "write complete host: " << con->PeerAddr().ToIpPort() << std::endl;
+                RtmpHandShakePtr shake = con->GetContext<RtmpHandShake>(kNormalContext);
+                shake->WriteComplete();
+            });
+        });
+
+        server.Start();
+
+        while(1)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }
 }
 
 int main()
 {
     initLog();
+    rtmpHandShakeClient();
     return EXIT_SUCCESS;
 }

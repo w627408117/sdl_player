@@ -25,7 +25,7 @@ namespace wyan
             kHandShakeDoning,
 
             kHandShakeWaitC0C1,
-            kHandShakeWaitS0S1,
+            kHandShakePostS0S1,
             kHandShakePostS2,
             kHandShakeWaitC2,
 

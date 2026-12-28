@@ -1,4 +1,4 @@
-#include "RtmpHandShake.h"
+#include "mmedia/rtmp/RtmpHandShake.h"
 
 #include "mmedia/base/MMediaLog.h"
 #include "timer/TTime.h"
@@ -118,7 +118,7 @@ int32_t RtmpHandShake::HandShake(MsgBuffer &buf)
 {
     switch (state_)
     {
-    case kHandShakePostC0C1:
+    case kHandShakeWaitC0C1:
     {
         if (buf.ReadableBytes() < 1537)
         {
@@ -130,7 +130,7 @@ int32_t RtmpHandShake::HandShake(MsgBuffer &buf)
         {
             CreateC2S2(buf.Peek() + 1, 1536, offset);
             buf.Retrieve(1537);
-            state_ = kHandShakeWaitS0S1;
+            state_ = kHandShakePostS0S1;
             SendC1S1();
         }
         else
@@ -150,7 +150,7 @@ int32_t RtmpHandShake::HandShake(MsgBuffer &buf)
         if (CheckC2S2(buf.Peek(), 1536))
         {
             buf.Retrieve(1536);
-            RTMP_TRACE << "host: " << connection_->PeerAddr().ToIpPort() << " , Recv C2.\n";
+            RTMP_TRACE << "host: " << connection_->PeerAddr().ToIpPort() << " , handshake done.\n";
             state_ = kHandShakwDone;
         }
         else
@@ -201,7 +201,7 @@ void RtmpHandShake::WriteComplete()
 {
     switch (state_)
     {
-        case kHandShakeWaitS0S1:
+        case kHandShakePostS0S1:
         {
             RTMP_TRACE << "host: " << connection_->PeerAddr().ToIpPort() << ",Post S0S1.\n";
             state_ = kHandShakePostS2;
