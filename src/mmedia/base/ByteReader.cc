@@ -1,8 +1,18 @@
 #include "mmedia/base/BytesReader.h"
 #include <cstdint>
 #include <netinet/in.h>
+#include <cstring>
 
 using namespace wyan::mmedia;
+
+uint64_t ByteReader::ReadUint64T(const char *data)
+{
+    uint64_t in = *((uint64_t*)data);
+    uint64_t res = __bswap_64(in);
+    double value;
+    memcpy(&value, &res, sizeof(double));
+    return value;
+}
 
 uint32_t ByteReader::ReadUint32T(const char *data)
 {

@@ -21,6 +21,16 @@ namespace wyan
             kRtmpMessage = 2,  
         };
 
+        enum RtmpEventType {
+            kRtmpEventTypeStreamBegin = 0,
+            kRtmpEventTypeStreamEOF,
+            kRtmpEventTypeStreamDry,
+            kRtmpEventTypeSetBufferLength,
+            kRtmpEventTypeStreamRecorded,
+            kRtmpEventTypePingRequest,
+            kRtmpEventTypePingResponse,
+        };
+
         class RtmpContext
         {
             public:
@@ -40,6 +50,18 @@ namespace wyan
                 bool BuildChunk(PacketPtr &&packet, uint32_t timestamp = 0, bool fmt0 = false);
                 void CheckAndSend();
                 void PushOutQueue(PacketPtr &&packet);
+
+                void HandleChunkSize(PacketPtr &packet);
+                void HandleAckWindowSize(PacketPtr &packet);
+                void HandleUserMessage(PacketPtr &packet);
+                void HandleAmfConmmand(PacketPtr &data, bool amf3 = false);
+                
+                void SendSetChunkSize();
+                void SendAckWindowSize();
+                void SendSetPeerBandwidth();
+                void SendBytesRecv();
+                void SendUserCtrlMessage(short nType, uint32_t value1, uint32_t value2);
+
                 RtmpHandShake handshake_;
                 int32_t state_{kRtmpHandShake};
                 TcpConnectionPtr connection_;
@@ -56,8 +78,11 @@ namespace wyan
                 int32_t out_chunk_size_{4096};
                 std::list<PacketPtr> out_waiting_queue_;
                 std::list<BufferNodePtr> sending_bufs_;
-                std::list<PacketPtr> out_sending_packtes_;
+                std::list<PacketPtr> out_sending_packets_;
                 bool sending_{false};
+                int32_t ack_size_{2500000};
+                int32_t in_bytes_{0};
+                int32_t last_left_{0};
         };
 
         using RtmpContextPtr = std::shared_ptr<RtmpContext>;

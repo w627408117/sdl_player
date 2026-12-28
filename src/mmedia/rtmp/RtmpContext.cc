@@ -2,6 +2,8 @@
 #include "mmedia/base/MMediaLog.h"
 #include "mmedia/base/BytesReader.h"
 #include "mmedia/base/BytesWriter.h"
+#include "mmedia/rtmp/amf/AMFObject.h"
+
 
 using namespace wyan::rtmp;
 
@@ -240,7 +242,7 @@ bool RtmpContext::BuildChunk(const PacketPtr &packet, uint32_t timestamp = 0, bo
     RtmpMsgHeaderPtr h = packet->Ext<RtmpMsgHeader>();
     if (h)
     {
-        out_sending_packtes_.emplace_back(packet);
+        out_sending_packets_.emplace_back(packet);
         RtmpMsgHeaderPtr &prev = out_message_headers_[h->cs_id];
         bool use_delta = !fmt0 && !prev && timestamp >= prev->timestamp && h->msg_sid == prev->msg_sid;
         if (!prev)
@@ -573,7 +575,7 @@ void RtmpContext::CheckAndSend()
     sending_ = false;
     out_current_ = out_buffer_;
     sending_bufs_.clear();
-    out_sending_packtes_.clear();
+    out_sending_packets_.clear();
 
     if (!out_waiting_queue_.empty())
     {
@@ -591,4 +593,226 @@ void RtmpContext::PushOutQueue(PacketPtr &&packet)
 {
     out_waiting_queue_.emplace_back(std::move(packet));
     Send();
+}
+
+void RtmpContext::HandleChunkSize(PacketPtr &packet)
+{
+    if (packet->PacketSize() >= 4)
+    {
+        auto size = ByteReader::ReadUint32T(packet->Data());
+        RTMP_DEBUG << " recv chunk size in_chunk_size: " << in_chunck_size_ << " change to " << size;
+        in_chunck_size_ = size;
+    }
+    else
+    {
+        RTMP_ERROR << "invalid chunk size packet msg_len: " << packet->PacketSize() << " host: " << connection_->PeerAddr().ToIpPort();
+    }
+}
+void RtmpContext::HandleAckWindowSize(PacketPtr &packet)
+{
+    if (packet->PacketSize() >= 4)
+    {
+        auto size = ByteReader::ReadUint32T(packet->Data());
+        RTMP_DEBUG << "recv ack window size ack_size_: " << in_chunck_size_ << " change to " << size;
+        ack_size_ = size;
+    }
+    else
+    {
+        RTMP_ERROR << "invalid ack window size packet msg_len:" << packet->PacketSize() << " host: " << connection_->PeerAddr().ToIpPort();
+    }
+}
+void RtmpContext::HandleUserMessage(PacketPtr &packet)
+{
+    auto msg_len = packet->PacketSize();
+    if (msg_len < 6)
+    {
+        RTMP_ERROR << "invalid user control packet msg_len:" << packet->PacketSize()
+                   << " host:" << connection_->PeerAddr().ToIpPort();
+        return;
+    }
+    char *body = packet->Data();
+    auto type = ByteReader::ReadUint16T(body);
+    auto value = ByteReader::ReadUint32T(body + 2);
+
+    RTMP_TRACE << "recv user control type:" << type << " value" << value << " host:" << connection_->PeerAddr().ToIpPort();
+    switch (type)
+    {
+    case kRtmpEventTypeStreamBegin:
+    {
+        RTMP_TRACE << "recv stream begin value" << value << " host:" << connection_->PeerAddr().ToIpPort();
+        break;
+    }
+    case kRtmpEventTypeStreamEOF:
+    {
+        RTMP_TRACE << "recv stream eof value" << value << " host:" << connection_->PeerAddr().ToIpPort();
+        break;
+    }
+    case kRtmpEventTypeStreamDry:
+    {
+        RTMP_TRACE << "recv stream dry value" << value << " host:" << connection_->PeerAddr().ToIpPort();
+        break;
+    }
+    case kRtmpEventTypeSetBufferLength:
+    {
+        RTMP_TRACE << "recv set buffer length value" << value << " host:" << connection_->PeerAddr().ToIpPort();
+        if (msg_len < 10)
+        {
+            RTMP_ERROR << "invalid user control packet msg_len:" << packet->PacketSize()
+                       << " host:" << connection_->PeerAddr().ToIpPort();
+            return;
+        }
+        break;
+    }
+    case kRtmpEventTypeStreamRecorded:
+    {
+        RTMP_TRACE << "recv stream recoded value" << value << " host:" << connection_->PeerAddr().ToIpPort();
+        break;
+    }
+    case kRtmpEventTypePingRequest:
+    {
+        RTMP_TRACE << "recv ping request value" << value << " host:" << connection_->PeerAddr().ToIpPort();
+        SendUserCtrlMessage(kRtmpEventTypePingResponse, value, 0);
+        break;
+    }
+    case kRtmpEventTypePingResponse:
+    {
+        RTMP_TRACE << "recv ping response value" << value << " host:" << connection_->PeerAddr().ToIpPort();
+        break;
+    }
+    default:
+        break;
+    }
+}
+void RtmpContext::HandleAmfConmmand(PacketPtr &data, bool amf3 = false)
+{
+    RTMP_TRACE << "amf message len:" << data->PacketSize() << " host:" << connection_->PeerAddr().ToIpPort();
+
+    const char *body = data->Data();
+    int32_t msg_len = data->PacketSize();
+
+    if (amf3)
+    {
+        body += 1;
+        msg_len -= 1;
+    }
+
+    AMFObject obj;
+    if (obj.Decode(body, msg_len) < 0)
+    {
+        RTMP_ERROR << "amf decode failed. host:" << connection_->PeerAddr().ToIpPort();
+        return;
+    }
+    obj.Dump();
+}
+
+void RtmpContext::SendSetChunkSize()
+{
+    PacketPtr packet = Packet::NewPacket(64);
+    RtmpMsgHeaderPtr header = std::make_shared<RtmpMsgHeader>();
+    if (header)
+    {
+        header->cs_id = kRtmpCSIDCommand;
+        header->msg_len = 0;
+        header->msg_type = kRtmpMsgTypeChunkSize;
+        header->timestamp = 0;
+        header->msg_sid = kRtmpMsID0;
+        packet->SetExt(header);
+    }
+
+    char *body = packet->Data();
+    header->msg_len = BytesWriter::WriteUint32T(body, out_chunk_size_);
+    packet->SetPacketSize(header->msg_len);
+    RTMP_DEBUG << "send chunk size: " << out_chunk_size_ << " to host: " << connection_->PeerAddr().ToIpPort();
+    PushOutQueue(std::move(packet));
+}
+void RtmpContext::SendAckWindowSize()
+{
+    PacketPtr packet = Packet::NewPacket(64);
+    RtmpMsgHeaderPtr header = std::make_shared<RtmpMsgHeader>();
+    if (header)
+    {
+        header->cs_id = kRtmpCSIDCommand;
+        header->msg_len = 0;
+        header->msg_type = kRtmpMsgTypeWindowACKSize;
+        header->timestamp = 0;
+        header->msg_sid = kRtmpMsID0;
+        packet->SetExt(header);
+    }
+
+    char *body = packet->Data();
+    header->msg_len = BytesWriter::WriteUint32T(body, ack_size_);
+    packet->SetPacketSize(header->msg_len);
+    RTMP_DEBUG << "send act size : " << ack_size_ << " to host: " << connection_->PeerAddr().ToIpPort();
+    PushOutQueue(std::move(packet));
+}
+void RtmpContext::SendSetPeerBandwidth()
+{
+    PacketPtr packet = Packet::NewPacket(64);
+    RtmpMsgHeaderPtr header = std::make_shared<RtmpMsgHeader>();
+    if (header)
+    {
+        header->cs_id = kRtmpCSIDCommand;
+        header->msg_len = 0;
+        header->msg_type = kRtmpMsgTypeSetPeerBW;
+        header->timestamp = 0;
+        header->msg_sid = kRtmpMsID0;
+        packet->SetExt(header);
+    }
+
+    char *body = packet->Data();
+    body += BytesWriter::WriteUint32T(body, ack_size_);
+    *body++ = 0x02;
+    packet->SetPacketSize(5);
+    RTMP_DEBUG << "send band width: " << ack_size_ << " to host: " << connection_->PeerAddr().ToIpPort();
+    PushOutQueue(std::move(packet));
+}
+void RtmpContext::SendBytesRecv()
+{
+    if (in_bytes_ >= ack_size_)
+    {
+        PacketPtr packet = Packet::NewPacket(64);
+        RtmpMsgHeaderPtr header = std::make_shared<RtmpMsgHeader>();
+        if (header)
+        {
+            header->cs_id = kRtmpCSIDCommand;
+            header->msg_len = 0;
+            header->msg_type = kRtmpMsgTypeBytesRead;
+            header->timestamp = 0;
+            header->msg_sid = kRtmpMsID0;
+            packet->SetExt(header);
+        }
+
+        char *body = packet->Data();
+        header->msg_len = BytesWriter::WriteUint32T(body, in_bytes_);
+        packet->SetPacketSize(header->msg_len);
+        PushOutQueue(std::move(packet));
+        in_bytes_ = 0;
+    }
+}
+void RtmpContext::SendUserCtrlMessage(short nType, uint32_t value1, uint32_t value2)
+{
+    PacketPtr packet = Packet::NewPacket(64);
+    RtmpMsgHeaderPtr header = std::make_shared<RtmpMsgHeader>();
+    if (header)
+    {
+        header->cs_id = kRtmpCSIDCommand;
+        header->msg_len = 0;
+        header->msg_type = kRtmpMsgTypeuserControl;
+        header->timestamp = 0;
+        header->msg_sid = kRtmpMsID0;
+        packet->SetExt(header);
+    }
+
+    char *body = packet->Data();
+    char *p = body;
+
+    p += BytesWriter::WriteUint16T(body, nType);
+    p += BytesWriter::WriteUint32T(body, value1);
+    if (nType == kRtmpEventTypeSetBufferLength)
+    {
+        p += BytesWriter::WriteUint32T(body, value2);
+    }
+    packet->SetPacketSize(header->msg_len);
+    RTMP_DEBUG << "send user control type: " << nType << " value: " << value1 << " value2: " << value2 << " to host: " << connection_->PeerAddr().ToIpPort();
+    PushOutQueue(std::move(packet));
 }
