@@ -1,0 +1,32 @@
+#pragma once
+#include "mmedia/base/MMediaHandler.h"
+
+namespace wyan
+{
+    namespace rtmp
+    {
+        using namespace wyan::mmedia;
+
+        class RtmpHandler : public MMediaHandler
+        {
+        public:
+            virtual bool OnPlay(const TcpConnectionPtr &conn, const std::string &session_name, const std::string &param)
+            {
+                return false;
+            }
+
+            virtual bool OnPublish(const TcpConnectionPtr &conn, const std::string &session_name, const std::string &param)
+            {
+                return false;
+            }
+
+            virtual void OnPause(const TcpConnection &conn, bool pause) {
+
+            }
+
+            virtual void OnSeek(const TcpConnectionPtr &conn, double time) {
+
+            }
+        };
+    }
+}

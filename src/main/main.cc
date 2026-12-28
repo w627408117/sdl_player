@@ -25,6 +25,7 @@
 #include "network/UdpClient.h"
 #include "network/UdpServer.h"
 #include "mmedia/rtmp/RtmpHandShake.h"
+#include "mmedia/rtmp/RtmpServer.h"
 
 using namespace wyan::log;
 using namespace wyan::timer;
@@ -206,39 +207,39 @@ void rtmpHandShakeClient()
     eventloop_thread.Run();
     EventLoop *loop = eventloop_thread.Loop();
 
-    if(loop)
+    if (loop)
     {
         InetAddress server("127.0.0.1:34444");
         std::shared_ptr<TcpClient> client = std::make_shared<TcpClient>(loop, server);
-        client->SetRecvMsgCallback([](const TcpConnectionPtr &con, MsgBuffer &buf){
+        client->SetRecvMsgCallback([](const TcpConnectionPtr &con, MsgBuffer &buf)
+                                   {
             RtmpHandShakePtr shake = con->GetContext<RtmpHandShake>(kNormalContext);
-            shake->HandShake(buf);
-        });
+            shake->HandShake(buf); });
 
-        client->SetCloseCallback([](const TcpConnectionPtr &con){
+        client->SetCloseCallback([](const TcpConnectionPtr &con)
+                                 {
             if(con)
             {
                 std::cout << "host: " << con->PeerAddr().ToIpPort() << " closed." << std::endl;
-            }
-        });
+            } });
 
-        client->SetWriteCompleteCallback([](const TcpConnectionPtr &con){
+        client->SetWriteCompleteCallback([](const TcpConnectionPtr &con)
+                                         {
             if(con)
             {
                 std::cout << "host: " << con->PeerAddr().ToIpPort() << " write complete " << std::endl;
                 RtmpHandShakePtr shake = con->GetContext<RtmpHandShake>(kNormalContext);
                 shake->WriteComplete();
-            }
-        });
+            } });
 
-        client->SetConnectedCallback([](const TcpConnectionPtr &con, bool connected){
+        client->SetConnectedCallback([](const TcpConnectionPtr &con, bool connected)
+                                     {
             if(connected)
             {
                 RtmpHandShakePtr shake = std::make_shared<RtmpHandShake>(con, true);
                 con->SetContext(kNormalContext, shake);
                 shake->Start();
-            }
-        });
+            } });
 
         client->Connect();
 
@@ -254,16 +255,17 @@ void rtmpHandShakeServer()
     eventloop_thread.Run();
     EventLoop *loop = eventloop_thread.Loop();
 
-    if(loop)
+    if (loop)
     {
         InetAddress listen("127.0.0.1:34444");
         TcpServer server(loop, listen);
-        server.SetMessageCallback([](const TcpConnectionPtr &con, MsgBuffer &buf){
+        server.SetMessageCallback([](const TcpConnectionPtr &con, MsgBuffer &buf)
+                                  {
             RtmpHandShakePtr shake = con->GetContext<RtmpHandShake>(kNormalContext);
-            shake->HandShake(buf);
-        });
+            shake->HandShake(buf); });
 
-        server.SetNewConnectionCallback([&loop](const TcpConnectionPtr &con){
+        server.SetNewConnectionCallback([&loop](const TcpConnectionPtr &con)
+                                        {
             RtmpHandShakePtr shake = std::make_shared<RtmpHandShake>(con, false);
             con->SetContext(kNormalContext, shake);
             shake->Start();
@@ -271,12 +273,29 @@ void rtmpHandShakeServer()
                 std::cout << "write complete host: " << con->PeerAddr().ToIpPort() << std::endl;
                 RtmpHandShakePtr shake = con->GetContext<RtmpHandShake>(kNormalContext);
                 shake->WriteComplete();
-            });
-        });
+            }); });
 
         server.Start();
 
-        while(1)
+        while (1)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }
+}
+
+void TestRtmpServer()
+{
+    eventloop_thread.Run();
+    EventLoop *loop = eventloop_thread.Loop();
+
+    if (loop)
+    {
+        InetAddress listen("127.0.0.1:34444");
+        RtmpServer server(loop, listen);
+        server.Start();
+
+        while (1)
         {
             std::this_thread::sleep_for(std::chrono::seconds(1));
         }
@@ -286,6 +305,6 @@ void rtmpHandShakeServer()
 int main()
 {
     initLog();
-    rtmpHandShakeClient();
+    TestRtmpServer();
     return EXIT_SUCCESS;
 }

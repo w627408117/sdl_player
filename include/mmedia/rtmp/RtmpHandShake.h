@@ -57,5 +57,7 @@ namespace wyan
                 uint8_t C2S2_[kRtmpHandShakePacketSize];
                 int32_t state_{kHandShakeInit};
         };
+
+        using RtmpHandShakePtr = std::shared_ptr<RtmpHandShake>;
     }
 }
