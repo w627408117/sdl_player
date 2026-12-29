@@ -3,9 +3,10 @@
 #include "mmedia/base/BytesReader.h"
 #include "mmedia/base/BytesWriter.h"
 #include "mmedia/rtmp/amf/AMFObject.h"
-
+#include "utils/StringUtils.h"
 
 using namespace wyan::rtmp;
+using namespace wyan::base;
 
 RtmpContext::RtmpContext(const TcpConnectionPtr &conn, RtmpHandler *handler, bool client) : handshake_(conn, client), connection_(conn), rtmp_handler_(handler)
 {
@@ -702,7 +703,16 @@ void RtmpContext::HandleAmfConmmand(PacketPtr &data, bool amf3 = false)
         RTMP_ERROR << "amf decode failed. host:" << connection_->PeerAddr().ToIpPort();
         return;
     }
-    obj.Dump();
+    const std::string &method = obj.Property(0)->String();
+    RTMP_TRACE << "amf command: " << method << " host: " << connection_->PeerAddr().ToIpPort();
+    auto iter = commands_.find(method);
+    if (iter == commands_.end())
+    {
+        RTMP_TRACE << "not support method: " << method << " host: " << connection_->PeerAddr().ToIpPort();
+        return;
+    }
+
+    iter->second(obj);
 }
 
 void RtmpContext::SendSetChunkSize()
@@ -815,4 +825,360 @@ void RtmpContext::SendUserCtrlMessage(short nType, uint32_t value1, uint32_t val
     packet->SetPacketSize(header->msg_len);
     RTMP_DEBUG << "send user control type: " << nType << " value: " << value1 << " value2: " << value2 << " to host: " << connection_->PeerAddr().ToIpPort();
     PushOutQueue(std::move(packet));
+}
+
+void RtmpContext::SendConnect()
+{
+    SendSetChunkSize();
+    PacketPtr packet = Packet::NewPacket(1024);
+    RtmpMsgHeaderPtr header = std::make_shared<RtmpMsgHeader>();
+    header->cs_id = kRtmpCSIDAMFIni;
+    header->msg_sid = 0;
+    header->msg_len = 0;
+    header->msg_type = kRtmpMsgTypeAMFMessage;
+    packet->SetExt(header);
+
+    char *body = packet->Data();
+    char *p = body;
+
+    p += AMFAny::EncodeString(p, "connect");
+    p += AMFAny::EncodeNumber(p, 1.0);
+    *p++ = kAMFObject;
+    p += AMFAny::EncodeNamedString(p, "app", app_);
+    p += AMFAny::EncodeNamedString(p, "tcUrl", tc_url_);
+    p += AMFAny::EncodeNamedBoolean(p, "fpad", false);
+    p += AMFAny::EncodeNamedNumber(p, "capabilities", 31.0);
+    p += AMFAny::EncodeNamedNumber(p, "audioCodecs", 1639.0);
+    p += AMFAny::EncodeNamedNumber(p, "videoCodecs", 252.0);
+    p += AMFAny::EncodeNamedNumber(p, "videoFunction", 1.0);
+
+    *p++ = 0x00;
+    *p++ = 0x00;
+    *p++ = 0x09;
+
+    header->msg_len = p - body;
+    packet->SetPacketSize(header->msg_len);
+    RTMP_TRACE << "send connect msg_len:" << header->msg_len << " to host:" << connection_->PeerAddr().ToIpPort();
+    PushOutQueue(std::move(packet));
+}
+void RtmpContext::HandleConnect(AMFObject &obj)
+{
+    auto amf3 = false;
+    tc_url_ = obj.Property("tcUrl")->String();
+    AMFObjectPtr sub_obj = obj.Property(2)->Object();
+    if (sub_obj)
+    {
+        app_ = sub_obj->Property("app")->String();
+        if (sub_obj->Property("objectEncoding"))
+        {
+            amf3 = sub_obj->Property("objectEncoding")->Number() == 3.0;
+        }
+    }
+
+    RTMP_TRACE << "recv connect tcUrl:" << tc_url_ << " app:" << app_ << " amf3:" << amf3;
+    SendAckWindowSize();
+    SendSetPeerBandwidth();
+    SendSetChunkSize();
+    PacketPtr packet = Packet::NewPacket(1024);
+    RtmpMsgHeaderPtr header = std::make_shared<RtmpMsgHeader>();
+    header->cs_id = kRtmpCSIDAMFIni;
+    header->msg_sid = 0;
+    header->msg_len = 0;
+    header->msg_type = kRtmpMsgTypeAMFMessage;
+    packet->SetExt(header);
+
+    char *body = packet->Data();
+    char *p = body;
+
+    p += AMFAny::EncodeString(p, "_result");
+    p += AMFAny::EncodeNumber(p, 1.0);
+    *p++ = kAMFObject;
+
+    p += AMFAny::EncodeNamedString(p, "fmsVer", "FMS/3.0, 1, 123");
+    p += AMFAny::EncodeNamedNumber(p, "capabilities", 31);
+    *p++ = 0x00;
+    *p++ = 0x00;
+    *p++ = 0x09;
+    *p++ = kAMFObject;
+
+    p += AMFAny::EncodeNamedString(p, "level", "status");
+    p += AMFAny::EncodeNamedString(p, "code", "NetConnection.Connect.Success");
+    p += AMFAny::EncodeNamedString(p, "description", "Connection succeeded");
+    p += AMFAny::EncodeNamedNumber(p, "objectEncoding", amf3 ? 3.0 : 0);
+    *p++ = 0x00;
+    *p++ = 0x00;
+    *p++ = 0x09;
+
+    header->msg_len = p - body;
+    packet->SetPacketSize(header->msg_len);
+    RTMP_TRACE << "connect result msg_len:" << header->msg_len << " to host:" << connection_->PeerAddr().ToIpPort();
+    PushOutQueue(std::move(packet));
+}
+void RtmpContext::SendCreateStream()
+{
+    PacketPtr packet = Packet::NewPacket(1024);
+    RtmpMsgHeaderPtr header = std::make_shared<RtmpMsgHeader>();
+    header->cs_id = kRtmpCSIDAMFIni;
+    header->msg_sid = 0;
+    header->msg_len = 0;
+    header->msg_type = kRtmpMsgTypeAMF3Message;
+    packet->SetExt(header);
+
+    char *body = packet->Data();
+    char *p = body;
+
+    p += AMFAny::EncodeString(p, "createStream");
+    p += AMFAny::EncodeNumber(p, 4.0);
+    *p++ = kAMFNull;
+
+    header->msg_len = p - body;
+    packet->SetPacketSize(header->msg_len);
+    RTMP_TRACE << "send create stream msg_len:" << header->msg_len << " to host:" << connection_->PeerAddr().ToIpPort();
+    PushOutQueue(std::move(packet));
+}
+void RtmpContext::HandleCreateStream(AMFObject &obj)
+{
+    auto tran_id = obj.Property(1)->Number();
+    PacketPtr packet = Packet::NewPacket(1024);
+    RtmpMsgHeaderPtr header = std::make_shared<RtmpMsgHeader>();
+    header->cs_id = kRtmpCSIDAMFIni;
+    header->msg_sid = 0;
+    header->msg_len = 0;
+    header->msg_type = kRtmpMsgTypeAMFMessage;
+    packet->SetExt(header);
+
+    char *body = packet->Data();
+    char *p = body;
+
+    p += AMFAny::EncodeString(p, "result");
+    p += AMFAny::EncodeNumber(p, tran_id);
+    *p++ = kAMFNull;
+
+    p += kAMFNull;
+
+    header->msg_len = p - body;
+    packet->SetPacketSize(header->msg_len);
+    RTMP_TRACE << "create stream result msg_len:" << header->msg_len << " to host:" << connection_->PeerAddr().ToIpPort();
+    PushOutQueue(std::move(packet));
+}
+void RtmpContext::SendStatus(const std::string &level, const std::string &code, const std::string &description)
+{
+    PacketPtr packet = Packet::NewPacket(1024);
+    RtmpMsgHeaderPtr header = std::make_shared<RtmpMsgHeader>();
+    header->cs_id = kRtmpCSIDAMFIni;
+    header->msg_sid = 1;
+    header->msg_len = 0;
+    header->msg_type = kRtmpMsgTypeAMFMessage;
+    packet->SetExt(header);
+
+    char *body = packet->Data();
+    char *p = body;
+
+    p += AMFAny::EncodeString(p, "onStatus");
+    p += AMFAny::EncodeNumber(p, 0);
+    *p++ = kAMFNull;
+    *p++ = kAMFObject;
+
+    p += AMFAny::EncodeNamedString(p, "level", level);
+    p += AMFAny::EncodeNamedString(p, "code", code);
+    p += AMFAny::EncodeNamedString(p, "description", description);
+
+    *p++ = 0x00;
+    *p++ = 0x00;
+    *p++ = 0x00;
+
+    header->msg_len = p - body;
+    packet->SetPacketSize(header->msg_len);
+    RTMP_TRACE << "send status level:" << level << " code:" << code << " desc:" << description << " to host:" << connection_->PeerAddr().ToIpPort();
+    PushOutQueue(std::move(packet));
+}
+
+void RtmpContext::SendPlay()
+{
+    PacketPtr packet = Packet::NewPacket(1024);
+    RtmpMsgHeaderPtr header = std::make_shared<RtmpMsgHeader>();
+    header->cs_id = kRtmpCSIDAMFIni;
+    header->msg_sid = 1;
+    header->msg_len = 0;
+    packet->SetExt(header);
+
+    char *body = packet->Data();
+    char *p = body;
+
+    p += AMFAny::EncodeString(p, "play");
+    p += AMFAny::EncodeNumber(p, 0);
+    *p++ = kAMFNull;
+    p += AMFAny::EncodeString(p, name_);
+    p += AMFAny::EncodeNumber(p, -1000.0);
+
+    header->msg_len = p - body;
+    packet->SetPacketSize(header->msg_len);
+    RTMP_TRACE << "send play name:" << name_
+               << " msg_len:" << header->msg_len
+               << " to host:" << connection_->PeerAddr().ToIpPort();
+    PushOutQueue(std::move(packet));
+}
+void RtmpContext::HandlePlay(AMFObject &obj)
+{
+    auto tran_id = obj.Property(1)->Number();
+    name_ = obj.Property(3)->String();
+    ParseNameAndTcUrl();
+
+    RTMP_TRACE << "recv play session_name:" << session_name_
+               << " param:" << param_
+               << " host:" << connection_->PeerAddr().ToIpPort();
+
+    is_player_ = true;
+    SendUserCtrlMessage(kRtmpEventTypeStreamBegin, 1, 0);
+    SendStatus("status", "NetStream.Play.Start", "Start Playing");
+
+    if (rtmp_handler_)
+    {
+        rtmp_handler_->OnPlay(connection_, session_name_, param_);
+    }
+}
+void RtmpContext::ParseNameAndTcUrl()
+{
+    auto pos = app_.find_first_of("/");
+    if (pos != std::string::npos)
+    {
+        app_ = app_.substr(pos + 1);
+    }
+
+    param_.clear();
+    pos = name_.find_first_of("?");
+    if (pos != std::string::npos)
+    {
+        param_ = name_.substr(pos + 1);
+        name_ = name_.substr(0, pos);
+    }
+
+    std::string domain;
+
+    std::vector<std::string> list = StringUtils::SplitString(tc_url_, "/");
+    if (list.size() == 6)
+    {
+        domain = list[3];
+        app_ = list[4];
+        name_ = list[5];
+    }
+    else if (list.size() == 5)
+    {
+        domain = list[2];
+        app_ = list[3];
+        name_ = list[4];
+    }
+
+    auto p = domain.find_first_of(":");
+    if (p != std::string::npos)
+    {
+        domain = domain.substr(0, p);
+    }
+
+    session_name_.clear();
+    session_name_ += domain;
+    session_name_ += "/";
+    session_name_ += app_;
+    session_name_ += "/";
+    session_name_ += name_;
+
+    RTMP_TRACE << "session_name:" << session_name_
+               << " param:" << param_
+               << " host:" << connection_->PeerAddr().ToIpPort();
+}
+
+void RtmpContext::SendPublish()
+{
+    PacketPtr packet = Packet::NewPacket(1024);
+    RtmpMsgHeaderPtr header = std::make_shared<RtmpMsgHeader>();
+    header->cs_id = kRtmpCSIDAMFIni;
+    header->msg_sid = 1;
+    header->msg_len = 0;
+    header->msg_type = kRtmpMsgTypeAMFMessage;
+    packet->SetExt(header);
+
+    char *body = packet->Data();
+    char *p = body;
+
+    p += AMFAny::EncodeString(p, "publish");
+    p += AMFAny::EncodeNumber(p, 5);
+    *p++ = kAMFNull;
+    p += AMFAny::EncodeString(p, name_);
+    p += AMFAny::EncodeString(p, "live");
+
+    header->msg_len = p - body;
+    packet->SetPacketSize(header->msg_len);
+    RTMP_TRACE << "send publish name:" << name_
+               << " msg_len:" << header->msg_len
+               << " to host:" << connection_->PeerAddr().ToIpPort();
+    PushOutQueue(std::move(packet));
+}
+void RtmpContext::HandlePublish(AMFObject &obj)
+{
+    auto tran_id = obj.Property(1)->Number();
+    name_ = obj.Property(3)->String();
+
+    RTMP_TRACE << "recv publish session_name:" << session_name_
+               << " param:" << param_
+               << " host:" << connection_->PeerAddr().ToIpPort();
+    is_player_ = false;
+    SendStatus("status", "NetStream.Publish.Start", "Start Publishing");
+
+    if (rtmp_handler_)
+    {
+        rtmp_handler_->OnPublish(connection_, session_name_, param_);
+    }
+}
+
+void RtmpContext::HandleResult(AMFObject &obj)
+{
+    auto id = obj.Property(1)->Number();
+    RTMP_TRACE << "recv result id:" << id << " host:" << connection_->PeerAddr().ToIpPort();
+    if (id == 1)
+    {
+        SendCreateStream();
+    }
+    else if (id == 4)
+    {
+        if (is_player_)
+        {
+            SendPlay();
+        }
+        else
+        {
+            SendPublish();
+        }
+    }
+    else if (id == 5)
+    {
+        if (rtmp_handler_)
+        {
+            rtmp_handler_->OnPublishPrepare(connection_);
+        }
+    }
+}
+void RtmpContext::HandleError(AMFObject &obj)
+{
+    const std::string &description = obj.Property(3)->Object()->Property("description")->String();
+    RTMP_ERROR << "recv error description:" << description << " host:" << connection_->PeerAddr().ToIpPort();
+    connection_->ForceClose();
+}
+void RtmpContext::SetPacketType(PacketPtr &packet)
+{
+    if (packet->PacketType() == kRtmpMsgTypeAudio)
+    {
+        packet->SetPacketType(kPacketTypeAudio);
+    }
+    else if (packet->PacketType() == kRtmpMsgTypeVideo)
+    {
+        packet->SetPacketType(kPacketTypeVideo);
+    }
+    else if (packet->PacketType() == kRtmpMsgTypeMetadata)
+    {
+        packet->SetPacketType(kPacketTypeMeta);
+    }
+    else if (packet->PacketType() == kRtmpMsgTypeAMF3Meta)
+    {
+        packet->SetPacketType(kPacketTypeMeta3);
+    }
 }

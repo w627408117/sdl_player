@@ -1,6 +1,10 @@
 #include "mmedia/rtmp/amf/AMFAny.h"
 #include "mmedia/base/MMediaLog.h"
 #include "mmedia/base/BytesReader.h"
+#include "mmedia/base/BytesWriter.h"
+#include <cstring>
+#include <netinet/in.h>
+
 using namespace wyan::rtmp;
 using namespace wyan::mmedia;
 
@@ -10,22 +14,19 @@ namespace
 }
 
 AMFAny::AMFAny(const std::string &name)
-:name_(name)
+    : name_(name)
 {
-
 }
 AMFAny::AMFAny()
 {
-
 }
 AMFAny::~AMFAny()
 {
-
 }
 
 const std::string &AMFAny::String()
 {
-    if(this->IsString())
+    if (this->IsString())
     {
         return this->String();
     }
@@ -34,7 +35,7 @@ const std::string &AMFAny::String()
 }
 bool AMFAny::Boolean()
 {
-    if(this->IsBoolean())
+    if (this->IsBoolean())
     {
         return this->Boolean();
     }
@@ -43,7 +44,7 @@ bool AMFAny::Boolean()
 }
 double AMFAny::Number()
 {
-    if(this->IsNumber())
+    if (this->IsNumber())
     {
         return this->Number();
     }
@@ -52,7 +53,7 @@ double AMFAny::Number()
 }
 double AMFAny::Date()
 {
-    if(this->IsDate())
+    if (this->IsDate())
     {
         return this->Date();
     }
@@ -61,7 +62,7 @@ double AMFAny::Date()
 }
 AMFObjectPtr AMFAny::Object()
 {
-    if(this->IsObject())
+    if (this->IsObject())
     {
         return this->Object();
     }
@@ -101,10 +102,88 @@ int32_t AMFAny::Count() const
 std::string AMFAny::DecodeString(const char *data)
 {
     auto len = ByteReader::ReadUint16T(data);
-    if(len>0)
+    if (len > 0)
     {
-        std::string str(data+2,len);
+        std::string str(data + 2, len);
         return str;
     }
     return std::string();
-}   
+}
+
+int AMFAny::WriteNumber(char *buf, double value)
+{
+    uint64_t res;
+    uint64_t in;
+    memcpy(&in, &value, sizeof(double));
+
+    res = __bswap_64(in);
+    memcpy(buf, &res, 8);
+    return 8;
+}
+
+int32_t AMFAny::EncodeNumber(char *output, double dVal)
+{
+    char *p = output;
+    *p++ = kAMFNumber;
+
+    p += WriteNumber(p, dVal);
+    
+    return p - output;
+}
+int32_t AMFAny::EncodeString(char *output, const std::string &str)
+{
+    char *p = output;
+    auto len = str.size();
+    *p++ - kAMFString;
+
+    p += BytesWriter::WriteUint16T(p, len);
+    memcpy(p, str.c_str(), len);
+    p += len;
+
+    return p - output;
+}
+int32_t AMFAny::EncodeBoolean(char *output, bool b)
+{
+    char *p = output;
+    *p++ = kAMFBoolean;
+    *p++ = b ? 0x01 : 0x00;
+
+    return p - output;
+}
+int32_t AMFAny::EncodeNamedNumber(char *output, const std::string &name, double dVal)
+{
+    char *old = output;
+    output += EncodeName(output, name);
+    output += EncodeNumber(output, dVal);
+
+    return output - old;
+
+}
+int32_t AMFAny::EncodeNamedString(char *output, const std::string &name, const std::string &value)
+{
+    char *old = output;
+    output += EncodeName(output, name);
+    output += EncodeString(output, value);
+    return output - old;
+}
+
+int32_t AMFAny::EncodeNamedBoolean(char *output, const std::string &name, bool bVal)
+{
+    char *old = output;
+    output += EncodeName(output, name);
+    output += EncodeBoolean(output, bVal);
+    return output - old;
+}
+
+int AMFAny::EncodeName(char *buf, const std::string &name)
+{
+    char *old = buf;
+    auto len = name.size();
+    unsigned short length = htons(len);
+    memcpy(buf, &length, 2);
+    buf += 2;
+
+    memcpy(buf, name.c_str(), len);
+    buf += len;
+    return len + 2;
+}

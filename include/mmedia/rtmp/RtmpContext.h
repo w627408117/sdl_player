@@ -31,6 +31,8 @@ namespace wyan
             kRtmpEventTypePingResponse,
         };
 
+        using CommandFunc = std::function<void (AMFObject &obj)>;
+
         class RtmpContext
         {
             public:
@@ -62,6 +64,23 @@ namespace wyan
                 void SendBytesRecv();
                 void SendUserCtrlMessage(short nType, uint32_t value1, uint32_t value2);
 
+                void SendConnect();
+                void HandleConnect(AMFObject &obj);
+                void SendCreateStream();
+                void HandleCreateStream(AMFObject &obj);
+                void SendStatus(const std::string &level, const std::string &code, const std::string &description);
+
+                void SendPlay(); 
+                void HandlePlay(AMFObject &obj);
+                void ParseNameAndTcUrl();
+
+                void SendPublish();
+                void HandlePublish(AMFObject &obj);
+
+                void HandleResult(AMFObject &obj);
+                void HandleError(AMFObject &obj);
+                void SetPacketType(PacketPtr &packet);
+
                 RtmpHandShake handshake_;
                 int32_t state_{kRtmpHandShake};
                 TcpConnectionPtr connection_;
@@ -83,6 +102,16 @@ namespace wyan
                 int32_t ack_size_{2500000};
                 int32_t in_bytes_{0};
                 int32_t last_left_{0};
+
+                std::string app_;
+                std::string tc_url_;
+                std::string name_;
+                std::string session_name_;
+                std::string param_;
+
+                bool is_player_{false};
+                std::unordered_map<std::string, CommandFunc> commands_;
+                bool is_client_{false};
         };
 
         using RtmpContextPtr = std::shared_ptr<RtmpContext>;

@@ -20,12 +20,16 @@ namespace wyan
                 return false;
             }
 
-            virtual void OnPause(const TcpConnection &conn, bool pause) {
-
+            virtual void OnPause(const TcpConnection &conn, bool pause)
+            {
             }
 
-            virtual void OnSeek(const TcpConnectionPtr &conn, double time) {
+            virtual void OnSeek(const TcpConnectionPtr &conn, double time)
+            {
+            }
 
+            virtual void OnPublishPrepare(const TcpConnectionPtr &conn) 
+            {
             }
         };
     }
