@@ -238,7 +238,7 @@ void RtmpContext::MessageComplete(PacketPtr &&data)
 {
     RTMP_TRACE << "recv message type: " << data->PacketType() << " len: " << data->PacketSize() << std::endl;
 }
-bool RtmpContext::BuildChunk(const PacketPtr &packet, uint32_t timestamp = 0, bool fmt0 = false)
+bool RtmpContext::BuildChunk(const PacketPtr &packet, uint32_t timestamp, bool fmt0)
 {
     RtmpMsgHeaderPtr h = packet->Ext<RtmpMsgHeader>();
     if (h)
@@ -417,7 +417,7 @@ bool RtmpContext::Ready() const
     return !sending_;
 }
 
-bool RtmpContext::BuildChunk(PacketPtr &&packet, uint32_t timestamp = 0, bool fmt0 = false)
+bool RtmpContext::BuildChunk(PacketPtr &&packet, uint32_t timestamp, bool fmt0)
 {
     RtmpMsgHeaderPtr h = packet->Ext<RtmpMsgHeader>();
     if (h)
@@ -684,7 +684,7 @@ void RtmpContext::HandleUserMessage(PacketPtr &packet)
         break;
     }
 }
-void RtmpContext::HandleAmfConmmand(PacketPtr &data, bool amf3 = false)
+void RtmpContext::HandleAmfConmmand(PacketPtr &data, bool amf3)
 {
     RTMP_TRACE << "amf message len:" << data->PacketSize() << " host:" << connection_->PeerAddr().ToIpPort();
 
@@ -1181,4 +1181,19 @@ void RtmpContext::SetPacketType(PacketPtr &packet)
     {
         packet->SetPacketType(kPacketTypeMeta3);
     }
+}
+
+void RtmpContext::Play(const std::string &url)
+{
+    is_client_ = true;
+    is_player_ = true;
+    tc_url_ = url;
+    ParseNameAndTcUrl();
+}
+void RtmpContext::Publish(const std::string &url)
+{
+    is_client_ = true;
+    is_player_ = false;
+    tc_url_ = url;
+    ParseNameAndTcUrl();
 }

@@ -1,11 +1,11 @@
-#include "AMFObject.h"
+#include "mmedia/rtmp/amf/AMFObject.h"
 #include "mmedia/base/MMediaLog.h"
 #include "mmedia/base/BytesReader.h"
-#include "AMFBoolean.h"
-#include "AMFNumber.h"
-#include "AMFDate.h"
-#include "AMFString.h"
-#include "AMFLongString.h"
+#include "mmedia/rtmp/amf/AMFBoolean.h"
+#include "mmedia/rtmp/amf/AMFNumber.h"
+#include "mmedia/rtmp/amf/AMFDate.h"
+#include "mmedia/rtmp/amf/AMFString.h"
+#include "mmedia/rtmp/amf/AMFLongString.h"
 
 using namespace wyan::rtmp;
 using namespace wyan::mmedia;

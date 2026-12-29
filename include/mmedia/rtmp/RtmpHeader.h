@@ -18,7 +18,7 @@ namespace wyan
             kRtmpMsgTypeAMF3Meta = 15,
             kRtmpMsgTypeAMF3Shared,
             kRtmpMsgTypeAMF3Message,
-            kRtmpMsgTypeAMF3Meta,
+            kRtmpMsgTypeAMFMeta,
             kRtmpMsgTypeAMFMessage,
             kRtmpMsgTypeMetadata = 22,
         };

@@ -26,6 +26,8 @@
 #include "network/UdpServer.h"
 #include "mmedia/rtmp/RtmpHandShake.h"
 #include "mmedia/rtmp/RtmpServer.h"
+#include "mmedia/rtmp/RtmpHandler.h"
+#include "mmedia/rtmp/RtmpClient.h"
 
 using namespace wyan::log;
 using namespace wyan::timer;
@@ -302,9 +304,69 @@ void TestRtmpServer()
     }
 }
 
+class RtmpHandlerImpl : public RtmpHandler
+{
+public:
+    void OnNewConnection(const TcpConnectionPtr &conn) override
+    {
+    }
+    void OnConnectionDestroy(const TcpConnectionPtr &conn) override
+    {
+    }
+    void OnRecv(const TcpConnectionPtr &conn, const PacketPtr &data) override
+    {
+        std::cout << "recv type:" << data->PacketType() << " size:" << data->PacketSize() << std::endl;
+    }
+    void OnRecv(const TcpConnectionPtr &conn, PacketPtr &&data) override
+    {
+        std::cout << "recv type:" << data->PacketType() << " size:" << data->PacketSize() << std::endl;
+    }
+    void OnActive(const ConnectionPtr &conn)
+    {
+    }
+    bool OnPlay(const TcpConnectionPtr &conn, const std::string &session_name, const std::string &param) { return false; }
+    virtual bool OnPublish(const TcpConnectionPtr &conn, const std::string &session_name, const std::string &param) { return false; }
+    virtual void OnPause(const TcpConnectionPtr &conn, bool pause) {}
+    virtual void OnSeek(const TcpConnectionPtr &conn, double time) {}
+};
+
+void TestRtmpClient()
+{
+    eventloop_thread.Run();
+    EventLoop *loop = eventloop_thread.Loop();
+
+    if (loop)
+    {
+        RtmpClient client(loop, new RtmpHandlerImpl());
+        client.Play("rtmp://127.0.0.1:34444/live/test");
+        while (1)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }
+}
+
+void TestRtmpServer2()
+{
+    eventloop_thread.Run();
+    EventLoop *loop = eventloop_thread.Loop();
+
+    if (loop)
+    {
+        InetAddress listen("127.0.0.1:34444");
+        RtmpServer server(loop, listen);
+
+        server.Start();
+        while (1)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }
+}
+
 int main()
 {
     initLog();
-    TestRtmpServer();
+    TestRtmpClient();
     return EXIT_SUCCESS;
 }
