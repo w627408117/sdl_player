@@ -127,7 +127,7 @@ int32_t AMFAny::EncodeNumber(char *output, double dVal)
     *p++ = kAMFNumber;
 
     p += WriteNumber(p, dVal);
-    
+
     return p - output;
 }
 int32_t AMFAny::EncodeString(char *output, const std::string &str)
@@ -157,7 +157,6 @@ int32_t AMFAny::EncodeNamedNumber(char *output, const std::string &name, double 
     output += EncodeNumber(output, dVal);
 
     return output - old;
-
 }
 int32_t AMFAny::EncodeNamedString(char *output, const std::string &name, const std::string &value)
 {
@@ -186,4 +185,9 @@ int AMFAny::EncodeName(char *buf, const std::string &name)
     memcpy(buf, name.c_str(), len);
     buf += len;
     return len + 2;
+}
+
+bool AMFAny::IsNull()
+{
+    return false;
 }

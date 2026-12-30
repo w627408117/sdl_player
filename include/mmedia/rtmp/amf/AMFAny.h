@@ -52,6 +52,7 @@ namespace wyan
             virtual bool IsBoolean();
             virtual bool IsDate();
             virtual bool IsObject();
+            virtual bool IsNull();
 
             virtual void Dump() const = 0;
             const std::string &Name() const;
