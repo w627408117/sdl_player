@@ -37,7 +37,7 @@ namespace wyan
             void AddPlayer(const PlayerUserPtr &user);
             void SetPublisher(UserPtr &user);
 
-            StreamStr GetStream();
+            StreamPtr GetStream();
             const std::string &SessionName() const;
             void SetAppInfo(AppInfoPtr &ptr);
             AppInfoPtr &GetAppInfo();
@@ -49,7 +49,7 @@ namespace wyan
             std::string session_name_;
             std::unordered_set<PlayerUserPtr> players_;
             AppInfoPtr app_info_;
-            StreamStr stream_;
+            StreamPtr stream_;
             UserPtr publisher_;
             std::mutex lock_;
             std::atomic<int64_t> player_live_time_;

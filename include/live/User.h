@@ -44,13 +44,13 @@ namespace wyan
         };
 
         class Stream;
-        using StreamStr = std::shared_ptr<Stream>;
+        using StreamPtr = std::shared_ptr<Stream>;
 
         class User : public std::enable_shared_from_this<User>
         {
         public:
             friend class Session;
-            explicit User(const ConnectionPtr &ptr, const StreamStr &stream, const SessionPtr &s);
+            explicit User(const ConnectionPtr &ptr, const StreamPtr &stream, const SessionPtr &s);
             virtual ~User() = default;
 
             const std::string &DomainName() const;
@@ -83,7 +83,7 @@ namespace wyan
                 return session_;
             }
 
-            StreamStr GetStream() const
+            StreamPtr GetStream() const
             {
                 return stream_;
             }

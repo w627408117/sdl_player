@@ -10,7 +10,7 @@ namespace wyan
         class RtmpPlayerUser: public PlayerUser
         {
             public:
-                explicit RtmpPlayerUser(const ConnectionPtr &ptr, const StreamStr &stream, const SessionPtr &s);
+                explicit RtmpPlayerUser(const ConnectionPtr &ptr, const StreamPtr &stream, const SessionPtr &s);
 
                 bool PostFrames();
                 UserType GetUserType() const;

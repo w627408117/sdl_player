@@ -15,7 +15,7 @@ namespace wyan
         {
         public:
             friend class Stream;
-            explicit PlayerUser(const ConnectionPtr &ptr, const StreamStr &stream, const SessionPtr &s);
+            explicit PlayerUser(const ConnectionPtr &ptr, const StreamPtr &stream, const SessionPtr &s);
 
             PacketPtr Meta() const;
             PacketPtr VideoHeader() const;
