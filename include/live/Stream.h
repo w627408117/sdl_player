@@ -20,7 +20,6 @@ namespace wyan
     {
         using namespace wyan::live;
 
-        using UserPtr = std::shared_ptr<User>;
         using PlayerUserPtr = std::shared_ptr<PlayerUser>;
 
         class Session;

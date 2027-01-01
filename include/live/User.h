@@ -2,6 +2,7 @@
 
 #include "network/net/Connection.h"
 #include "config/AppInfo.h"
+#include "live/Stream.h"
 #include <memory>
 #include <cstdint>
 #include <string>
@@ -88,7 +89,7 @@ namespace wyan
                 return stream_;
             }
 
-        private:
+        protected:
             ConnectionPtr connection_;
             StreamPtr stream_;
             std::string domain_name_;
