@@ -203,6 +203,7 @@ void LiveService::Start()
     auto services = config->GetServiceInfos();
     auto eventloops = pool_->GetLoops();
     LIVE_TRACE << "eventloops size:" << eventloops.size();
+    LIVE_TRACE << " services size: " << services.size();
 
     for (auto &el : eventloops)
     {

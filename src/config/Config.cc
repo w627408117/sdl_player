@@ -52,6 +52,11 @@ bool Config::LoadConfig(const std::string &file)
         ParseLogInfo(logObj);
     }
 
+    if (!ParseServiceInfo(root["services"]))
+    {
+        return false;
+    }
+
     return true;
 }
 

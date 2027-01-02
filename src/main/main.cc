@@ -371,9 +371,15 @@ void TestLiveService()
     sLiveService->Start();
 }
 
+void initConfig()
+{
+    sConfigMgr->LoadConfig("../config/config.json");
+}
+
 int main()
 {
     initLog();
+    initConfig();
     TestLiveService();
     return EXIT_SUCCESS;
 }
