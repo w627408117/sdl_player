@@ -13,6 +13,7 @@
 #include <vector>
 #include <mutex>
 #include <unordered_map>
+#include "PtrHeader.h"
 
 namespace wyan
 {
@@ -23,9 +24,6 @@ namespace wyan
         using namespace wyan::mmedia;
         using namespace wyan::base;
         using namespace wyan::task;
-
-        class Session;
-        using SessionPtr = std::shared_ptr<Session>;
 
         class LiveService: public RtmpHandler 
         {

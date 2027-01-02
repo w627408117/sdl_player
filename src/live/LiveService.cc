@@ -176,16 +176,23 @@ bool LiveService::OnPublish(const TcpConnectionPtr &conn, const std::string &ses
 
 void LiveService::OnRecv(const TcpConnectionPtr &conn, PacketPtr &&data)
 {
+    // 这样写有问题，造成递归，可以后续再修改下。
+    //    OnRecv(conn, std::move(data));
+    OnRecv(conn, static_cast<const PacketPtr &>(data));
+}
+
+void LiveService::OnRecv(const TcpConnectionPtr &conn, const PacketPtr &data)
+{
     auto user = conn->GetContext<User>(kUserContext);
-    if(!user)
+    if (!user)
     {
-        LIVE_ERROR << "no found user. host: " << conn->PeerAddr().ToIpPort();
+        LIVE_ERROR << "no found user.";
         conn->ForceClose();
         return;
     }
-    user->GetStream()->AddPacket(std::move(data));
-}
 
+    user->GetStream()->AddPacket(PacketPtr(data));
+}
 
 void LiveService::Start()
 {
@@ -197,9 +204,9 @@ void LiveService::Start()
     auto eventloops = pool_->GetLoops();
     LIVE_TRACE << "eventloops size:" << eventloops.size();
 
-    for(auto &el : eventloops)
+    for (auto &el : eventloops)
     {
-        for(auto &s : services)
+        for (auto &s : services)
         {
             InetAddress local(s->addr, s->port);
             TcpServer *server = new RtmpServer(el, local, this);
@@ -214,7 +221,6 @@ void LiveService::Start()
 
 void LiveService::Stop()
 {
-
 }
 
 EventLoop *LiveService::GetNextLoop()

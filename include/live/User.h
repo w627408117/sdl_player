@@ -2,11 +2,11 @@
 
 #include "network/net/Connection.h"
 #include "config/AppInfo.h"
-#include "live/Stream.h"
 #include <memory>
 #include <cstdint>
 #include <string>
 #include <atomic>
+#include "live/PtrHeader.h"
 
 namespace wyan
 {
@@ -17,8 +17,6 @@ namespace wyan
         using namespace wyan::config;
 
         using AppInfoPtr = std::shared_ptr<AppInfo>;
-        class Session;
-        using SessionPtr = std::shared_ptr<Session>;
 
         enum class UserType
         {
@@ -43,9 +41,6 @@ namespace wyan
             kUserProtoclUdp,
             kUserProtocolUnknowed = 255,
         };
-
-        class Stream;
-        using StreamPtr = std::shared_ptr<Stream>;
 
         class User : public std::enable_shared_from_this<User>
         {

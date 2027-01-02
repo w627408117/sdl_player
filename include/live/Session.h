@@ -3,11 +3,11 @@
 #include "live/PlayerUser.h"
 #include "live/User.h"
 #include "config/AppInfo.h"
-#include "live/Stream.h"
 #include <string>
 #include <unordered_map>
 #include <mutex>
 #include <atomic>
+#include "live/PtrHeader.h"
 
 namespace wyan
 {
@@ -16,10 +16,7 @@ namespace wyan
 
         using namespace wyan::live;
         using namespace wyan::config;
-        
-        using PlayerUserPtr = std::shared_ptr<PlayerUser>;
-        using UserPtr = std::shared_ptr<User>;
-
+    
         class Session : public std::enable_shared_from_this<Session>
         {
         public:

@@ -105,11 +105,6 @@ bool Config::ParseLogInfo(const Json::Value &root)
     return true;
 }
 
-LogInfoPtr &Config::GetLogInfo()
-{
-    return log_info_;
-}
-
 bool ConfigMgr::LoadConfig(const std::string &file)
 {
     LOG_DEBUG << "load config file: " << file;
@@ -295,24 +290,3 @@ DomianInfoPtr Config::GetDomainInfo(const std::string &domain)
 
     return DomianInfoPtr();
 }
-
-bool ConfigMgr::LoadConfig(const std::string &file)
-{
-    LOG_DEBUG << "load config file:" << file;
-    ConfigPtr config = std::make_shared<Config>();
-    if (config->LoadConfig(file))
-    {
-        std::lock_guard<std::mutex> lk(lock_);
-        config_ = config;
-        return true;
-    }
-    return false;
-}
-
-
-ConfigPtr ConfigMgr::GetConfig() 
-{
-    std::lock_guard<std::mutex> lk(lock_);
-    return config_;
-}
-

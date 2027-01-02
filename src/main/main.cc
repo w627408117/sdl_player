@@ -28,6 +28,7 @@
 #include "mmedia/rtmp/RtmpServer.h"
 #include "mmedia/rtmp/RtmpHandler.h"
 #include "mmedia/rtmp/RtmpClient.h"
+#include "live/LiveService.h"
 
 using namespace wyan::log;
 using namespace wyan::timer;
@@ -36,6 +37,7 @@ using namespace wyan::config;
 using namespace wyan::event;
 using namespace wyan::net;
 using namespace wyan::rtmp;
+using namespace wyan::live;
 
 EventLoopThread eventloop_thread;
 std::thread th;
@@ -364,9 +366,14 @@ void TestRtmpServer2()
     }
 }
 
+void TestLiveService()
+{
+    sLiveService->Start();
+}
+
 int main()
 {
     initLog();
-    TestRtmpClient();
+    TestLiveService();
     return EXIT_SUCCESS;
 }
