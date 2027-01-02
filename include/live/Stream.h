@@ -60,7 +60,7 @@ namespace wyan
                 bool ready_{false};
 
                 std::atomic<int32_t> stream_version_{-1};
-                GopMgr gop_mgr;
+                GopMgr gop_mgr_;
                 CodecHeader codec_headers_;
                 TimeCorrector time_corrector_;
                 std::mutex lock_;
